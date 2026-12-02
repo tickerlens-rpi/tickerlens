@@ -15,6 +15,7 @@ interface NavItem {
 
 const NAV_ITEMS: readonly NavItem[] = [
   {to: '/research', label: 'Research', alsoActiveUnder: ['/company/']},
+  {to: '/compare', label: 'Compare'},
   {to: '/watchlist', label: 'Watchlist'},
   {to: '/settings', label: 'Settings'},
 ];

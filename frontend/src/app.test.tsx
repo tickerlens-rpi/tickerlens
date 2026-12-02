@@ -113,6 +113,42 @@ describe('AppRoutes', () => {
     ).toBeInTheDocument();
   });
 
+  it('shows the compare page and marks it in the navigation', async () => {
+    renderAt('/compare?tickers=AAPL,MSFT');
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: 'Compare companies side by side',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: 'Compare'})).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(
+      await screen.findByRole('heading', {
+        level: 2,
+        name: 'Side-by-side numbers',
+      }),
+    ).toBeInTheDocument();
+  });
+
+  it('links from a company page and its similar companies block into Compare', async () => {
+    renderAt('/company/AAPL');
+    await screen.findByRole('heading', {level: 1, name: 'Apple Inc.'});
+
+    const main = screen.getByRole('main');
+    expect(within(main).getByRole('link', {name: 'Compare'})).toHaveAttribute(
+      'href',
+      '/compare?tickers=AAPL',
+    );
+    expect(
+      await within(main).findByRole('link', {
+        name: 'Compare with similar companies →',
+      }),
+    ).toHaveAttribute('href', '/compare?tickers=AAPL,MSFT,GOOGL');
+  });
+
   it('asks for an AI connection before chatting about a ticker', async () => {
     renderAt('/research/nvda');
     expect(

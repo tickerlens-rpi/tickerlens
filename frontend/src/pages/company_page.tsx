@@ -199,6 +199,12 @@ function CompanyResearch({company}: {company: Company}) {
             <WatchButton ticker={company.ticker} />
             <Link
               className="button"
+              to={`/compare?tickers=${encodeURIComponent(company.ticker)}`}
+            >
+              Compare
+            </Link>
+            <Link
+              className="button"
               to={`/research/${encodeURIComponent(company.ticker)}`}
             >
               Ask AI about {company.ticker}

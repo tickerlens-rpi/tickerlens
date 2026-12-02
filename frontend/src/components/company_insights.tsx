@@ -91,7 +91,22 @@ export function CompanyInsightsPanel({
 
       {hasPeers && (
         <div className="insights__peers">
-          <h3 className="insights__card-title">Similar companies</h3>
+          <div className="insights__head">
+            <h3 className="insights__card-title">Similar companies</h3>
+            <Link
+              className="insights__ask"
+              to={`/compare?tickers=${[
+                company.ticker,
+                ...insights.peers
+                  .filter(peer => peer !== company.ticker)
+                  .slice(0, 2),
+              ]
+                .map(encodeURIComponent)
+                .join(',')}`}
+            >
+              Compare with similar companies →
+            </Link>
+          </div>
           <p className="insights__caption">
             Explore related businesses to see how {name} stacks up.
           </p>
