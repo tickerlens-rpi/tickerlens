@@ -4,7 +4,9 @@ Free tier: 60 calls/minute. The API key is sent in a header (not the URL), so it
 can never show up in an error message or a log line.
 """
 from datetime import datetime, timedelta, timezone
+import math
 import time
+from urllib.parse import urlsplit
 import httpx
 from app.abstract_classes import NewsProvider, OverviewProvider
 from app.errors import ProviderError, TickerNotFound
@@ -41,10 +43,38 @@ PUBLISHER_NAMES = {
 
 
 def _num(value) -> float | None:
+    if isinstance(value, bool):
+        return None
     try:
-        return float(value) if value is not None else None
+        number = float(value) if value is not None else None
     except (TypeError, ValueError):
         return None
+    return number if number is not None and math.isfinite(number) else None
+
+
+def _pos_num(value) -> float | None:
+    number = _num(value)
+    return number if number is not None and number > 0 else None
+
+
+def _clean_str(value) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _http_url(value) -> str | None:
+    url = _clean_str(value)
+    if not url or any(ch.isspace() for ch in url):
+        return None
+    try:
+        parsed = urlsplit(url)
+    except ValueError:
+        return None
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return None
+    return url
 
 
 def _first(metrics: dict, *keys: str) -> float | None:
@@ -135,6 +165,24 @@ class FinnhubProvider(OverviewProvider, NewsProvider):
             "pe_ratio": _first(metrics, "peTTM", "peBasicExclExtraTTM"),
             "eps": _first(metrics, "epsTTM", "epsBasicExclExtraItemsTTM"),
             "revenue_growth_pct": _first(metrics, "revenueGrowthTTMYoy", "revenueGrowthQuarterlyYoy"),
+            "industry": _clean_str(profile.get("finnhubIndustry")),
+            "logo": _http_url(profile.get("logo")),
+            "website": _http_url(profile.get("weburl")),
+            "open_price": _pos_num(quote.get("o")),
+            "day_high": _pos_num(quote.get("h")),
+            "day_low": _pos_num(quote.get("l")),
+            "week_52_high": _first(metrics, "52WeekHigh"),
+            "week_52_low": _first(metrics, "52WeekLow"),
+            "beta": _first(metrics, "beta"),
+            "dividend_yield_pct": _first(
+                metrics, "dividendYieldIndicatedAnnual", "currentDividendYieldTTM"
+            ),
+            "gross_margin_pct": _first(metrics, "grossMarginTTM", "grossMarginAnnual"),
+            "net_margin_pct": _first(metrics, "netProfitMarginTTM", "netProfitMarginAnnual"),
+            "roe_pct": _first(metrics, "roeTTM", "roeRfy"),
+            "debt_to_equity": _first(
+                metrics, "totalDebt/totalEquityQuarterly", "totalDebt/totalEquityAnnual"
+            ),
         }
 
     def get_news(self, ticker: str, limit: int) -> list[Article]:

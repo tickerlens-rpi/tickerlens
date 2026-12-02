@@ -38,6 +38,20 @@ interface Overview {
   pe_ratio: number | null;
   eps: number | null;
   revenue_growth_pct: number | null;  // percent
+  industry: string | null;
+  logo: string | null;                // http(s) URL
+  website: string | null;             // http(s) URL
+  open_price: number | null;          // USD
+  day_high: number | null;            // USD
+  day_low: number | null;             // USD
+  week_52_high: number | null;        // USD
+  week_52_low: number | null;         // USD
+  beta: number | null;
+  dividend_yield_pct: number | null;  // percent, 0.55 means 0.55%
+  gross_margin_pct: number | null;    // percent
+  net_margin_pct: number | null;      // percent
+  roe_pct: number | null;             // percent
+  debt_to_equity: number | null;
   last_updated: string;               // ISO 8601 UTC
 }
 interface PricesResponse {
@@ -72,7 +86,7 @@ Fields typed `| null` can be null, so render a dash. Point counts are about 5 (1
 `GET /companies/AAPL/overview`
 
 ```json
-{"ticker":"AAPL","name":"Apple Inc","exchange":"NASDAQ","price":231.45,"change_1d_pct":1.2,"change_1w_pct":-0.8,"market_cap":3400000000000,"pe_ratio":34.8,"eps":6.65,"revenue_growth_pct":6.1,"last_updated":"2026-11-05T21:21:13.751484Z"}
+{"ticker":"AAPL","name":"Apple Inc","exchange":"NASDAQ","price":231.45,"change_1d_pct":1.2,"change_1w_pct":-0.8,"market_cap":3400000000000,"pe_ratio":34.8,"eps":6.65,"revenue_growth_pct":6.1,"industry":"Technology","logo":"https://static2.finnhub.io/file/publicdatany/finnhubimage/stock_logo/AAPL.png","website":"https://www.apple.com/","open_price":230.1,"day_high":233.25,"day_low":229.5,"week_52_high":260.1,"week_52_low":164.08,"beta":1.24,"dividend_yield_pct":0.44,"gross_margin_pct":46.21,"net_margin_pct":24.3,"roe_pct":157.41,"debt_to_equity":1.52,"last_updated":"2026-11-05T21:21:13.751484Z"}
 ```
 
 `GET /companies/AAPL/prices?range=1W`

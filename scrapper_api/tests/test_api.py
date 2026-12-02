@@ -10,7 +10,7 @@ from app import main as main_module
 from app.abstract_classes import MarketDataProvider, NewsProvider
 from app.combined import CombinedProvider
 from app.errors import ProviderError, TickerNotFound
-from app.finnhub import FinnhubProvider, _exchange_name, _publisher_from_url
+from app.finnhub import FinnhubProvider, _exchange_name, _http_url, _publisher_from_url
 from app.main import app, get_market_provider, get_news_provider, normalize_ticker
 from app.models import Article, PricePoint
 from app.news_links import MAX_HOPS, LinkResolver
@@ -199,8 +199,98 @@ def test_finnhub_metric_name_fallbacks(monkeypatch):
 def test_finnhub_missing_figures_become_none(monkeypatch):
     o = finnhub_with(monkeypatch, overview_router(profile={"name": "Loss Co"}, metrics={}, quote={"c": 10.0})).get_overview("LOSS")
     assert o["price"] == 10.0
-    assert all(o[k] is None for k in ("pe_ratio", "eps", "revenue_growth_pct", "market_cap", "exchange",
-                                      "change_1d_pct", "change_1w_pct"))
+    assert all(o[k] is None for k in (
+        "pe_ratio", "eps", "revenue_growth_pct", "market_cap", "exchange",
+        "change_1d_pct", "change_1w_pct", "industry", "logo", "website",
+        "open_price", "day_high", "day_low", "week_52_high", "week_52_low",
+        "beta", "dividend_yield_pct", "gross_margin_pct", "net_margin_pct",
+        "roe_pct", "debt_to_equity",
+    ))
+
+
+def test_finnhub_overview_extended_fields_use_no_extra_calls(monkeypatch):
+    paths = []
+    profile = {
+        **PROFILE,
+        "finnhubIndustry": "  Technology  ",
+        "logo": " https://static2.finnhub.io/file/logo/AAPL.png ",
+        "weburl": "https://www.apple.com/",
+    }
+    metrics = {"metric": {
+        **METRICS["metric"],
+        "52WeekHigh": 260.1,
+        "52WeekLow": 164.08,
+        "beta": 1.24,
+        "dividendYieldIndicatedAnnual": 0.44,
+        "grossMarginTTM": 46.21,
+        "netProfitMarginTTM": 24.3,
+        "roeTTM": 157.41,
+        "totalDebt/totalEquityQuarterly": 1.52,
+    }}
+    quote = {**QUOTE, "o": 230.1, "h": 233.25, "l": 229.5}
+
+    def responder(path, params):
+        paths.append(path)
+        return overview_router(profile=profile, metrics=metrics, quote=quote)(path, params)
+
+    o = finnhub_with(monkeypatch, responder).get_overview("AAPL")
+    assert paths == ["/stock/profile2", "/stock/metric", "/quote"]
+    assert o["industry"] == "Technology"
+    assert o["logo"] == "https://static2.finnhub.io/file/logo/AAPL.png"
+    assert o["website"] == "https://www.apple.com/"
+    assert (o["open_price"], o["day_high"], o["day_low"]) == (230.1, 233.25, 229.5)
+    assert (o["week_52_high"], o["week_52_low"], o["beta"]) == (260.1, 164.08, 1.24)
+    assert o["dividend_yield_pct"] == 0.44
+    assert (o["gross_margin_pct"], o["net_margin_pct"], o["roe_pct"]) == (46.21, 24.3, 157.41)
+    assert o["debt_to_equity"] == 1.52
+
+
+def test_finnhub_overview_extended_metric_fallbacks(monkeypatch):
+    metrics = {"metric": {
+        "currentDividendYieldTTM": 0.55,
+        "grossMarginAnnual": 44.1,
+        "netProfitMarginAnnual": 22.8,
+        "roeRfy": 140.5,
+        "totalDebt/totalEquityAnnual": 1.75,
+    }}
+    o = finnhub_with(monkeypatch, overview_router(metrics=metrics)).get_overview("AAPL")
+    assert o["dividend_yield_pct"] == 0.55
+    assert o["gross_margin_pct"] == 44.1
+    assert o["net_margin_pct"] == 22.8
+    assert o["roe_pct"] == 140.5
+    assert o["debt_to_equity"] == 1.75
+
+
+def test_finnhub_overview_rejects_bad_urls_blank_industry_and_nonpositive_quote_bounds(monkeypatch):
+    profile = {
+        **PROFILE,
+        "finnhubIndustry": "   ",
+        "logo": "javascript:alert(1)",
+        "weburl": "www.apple.com",
+    }
+    quote = {"c": 100.0, "o": 0, "h": -5.0, "l": 0.0}
+    o = finnhub_with(monkeypatch, overview_router(profile=profile, metrics={}, quote=quote)).get_overview("AAPL")
+    assert o["industry"] is None
+    assert o["logo"] is None and o["website"] is None
+    assert (o["open_price"], o["day_high"], o["day_low"]) == (None, None, None)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("https://www.apple.com/", "https://www.apple.com/"),
+    ("  http://example.com/logo.png  ", "http://example.com/logo.png"),
+    ("javascript:alert(1)", None),
+    ("ftp://example.com/logo.png", None),
+    ("www.apple.com", None),
+    ("https://", None),
+    ("https://[bad", None),
+    ("https://example.com/a b", None),
+    ("", None),
+    ("   ", None),
+    (None, None),
+    (123, None),
+])
+def test_http_url_validation(raw, expected):
+    assert _http_url(raw) == expected
 
 
 def test_finnhub_unknown_ticker_and_zero_price(monkeypatch):

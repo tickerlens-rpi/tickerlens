@@ -205,6 +205,61 @@ def test_settings_come_from_the_environment(monkeypatch):
         importlib.reload(config)
 
 
+def test_overview_extended_fields_round_trip(client, world, monkeypatch):
+    extended = {
+        "ticker": "AAPL",
+        "name": "Apple Inc",
+        "exchange": "NASDAQ",
+        "price": 231.45,
+        "change_1d_pct": 1.2,
+        "change_1w_pct": -0.8,
+        "market_cap": 3_400_000_000_000,
+        "pe_ratio": 34.8,
+        "eps": 6.65,
+        "revenue_growth_pct": 6.1,
+        "industry": "Technology",
+        "logo": "https://static2.finnhub.io/file/logo/AAPL.png",
+        "website": "https://www.apple.com/",
+        "open_price": 230.1,
+        "day_high": 233.25,
+        "day_low": 229.5,
+        "week_52_high": 260.1,
+        "week_52_low": 164.08,
+        "beta": 1.24,
+        "dividend_yield_pct": 0.44,
+        "gross_margin_pct": 46.21,
+        "net_margin_pct": 24.3,
+        "roe_pct": 157.41,
+        "debt_to_equity": 1.52,
+        "last_updated": NOW,
+    }
+    monkeypatch.setattr(clients, "fetch", lambda kind, ticker, param: extended)
+    first = client.get("/companies/AAPL/overview")
+    second = client.get("/companies/AAPL/overview")
+    assert first.status_code == 200 and first.headers["X-Cache"] == "MISS"
+    assert second.status_code == 200 and second.headers["X-Cache"] == "HIT"
+    body = second.json()
+    assert body["industry"] == "Technology"
+    assert body["logo"] == "https://static2.finnhub.io/file/logo/AAPL.png"
+    assert body["website"] == "https://www.apple.com/"
+    assert body["open_price"] == 230.1 and body["day_high"] == 233.25 and body["day_low"] == 229.5
+    assert body["week_52_high"] == 260.1 and body["week_52_low"] == 164.08 and body["beta"] == 1.24
+    assert body["dividend_yield_pct"] == 0.44 and body["gross_margin_pct"] == 46.21
+    assert body["net_margin_pct"] == 24.3 and body["roe_pct"] == 157.41 and body["debt_to_equity"] == 1.52
+
+
+def test_overview_legacy_cached_payload_defaults_new_fields_to_none(client, world):
+    r = client.get("/companies/AAPL/overview")
+    assert r.status_code == 200
+    body = r.json()
+    for field in (
+        "industry", "logo", "website", "open_price", "day_high", "day_low",
+        "week_52_high", "week_52_low", "beta", "dividend_yield_pct",
+        "gross_margin_pct", "net_margin_pct", "roe_pct", "debt_to_equity",
+    ):
+        assert body[field] is None
+
+
 def test_openapi_lists_every_endpoint(client):
     paths = client.get("/openapi.json").json()["paths"]
     for path in (
