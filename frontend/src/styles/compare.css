@@ -777,9 +777,9 @@
 
 /* Container-query stacked card layout below 600px */
 @container (width < 600px) {
-  .compare-table-wrap {
-    border: 0;
-    background: transparent;
+  .compare-table {
+    padding: 0.75rem;
+    background: var(--paper);
   }
 
   .compare-table,

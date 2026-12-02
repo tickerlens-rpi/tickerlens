@@ -52,6 +52,9 @@
   .watch-layout__aside {
     position: sticky;
     top: 5.1rem;
+    max-height: calc(100dvh - 5.75rem);
+    overflow-y: auto;
+    overscroll-behavior: contain;
   }
 }
 
