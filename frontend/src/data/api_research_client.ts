@@ -8,8 +8,11 @@
  */
 
 import type {
+  AnalystConsensus,
   ChartRange,
   Company,
+  CompanyInsights,
+  EarningsQuarter,
   Exchange,
   NewsArticle,
   NewsSummary,
@@ -115,6 +118,21 @@ export class ApiResearchClient implements ResearchClient {
     return Promise.resolve(undefined);
   }
 
+  /**
+   * Loads optional peers, analyst ratings and quarterly earnings. Returns
+   * undefined when the endpoint is missing or fails so the UI degrades cleanly.
+   */
+  async getInsights(ticker: string): Promise<CompanyInsights | undefined> {
+    try {
+      const body = await this.get(`${companyPath(ticker)}/insights`, {
+        allowNotFound: true,
+      });
+      return body === undefined ? undefined : parseInsights(body, ticker);
+    } catch {
+      return undefined;
+    }
+  }
+
   /** GETs `path` and returns the parsed JSON, or undefined for an allowed 404. */
   private async get(
     path: string,
@@ -181,8 +199,106 @@ function parseOverview(value: unknown): Overview {
     // A P/E at or below zero says the company lost money; it is not shown.
     peRatio: peRatio !== undefined && peRatio > 0 ? peRatio : undefined,
     revenueGrowth: percentToFraction(value['revenue_growth_pct']),
+    industry: optionalText(value['industry']),
+    logo: optionalWebUrl(value['logo']),
+    website: optionalWebUrl(value['website']),
+    openPrice: optionalNumber(value['open_price']),
+    dayHigh: optionalNumber(value['day_high']),
+    dayLow: optionalNumber(value['day_low']),
+    week52High: optionalNumber(value['week_52_high']),
+    week52Low: optionalNumber(value['week_52_low']),
+    beta: optionalNumber(value['beta']),
+    dividendYield: percentToFraction(value['dividend_yield_pct']),
+    grossMargin: percentToFraction(value['gross_margin_pct']),
+    netMargin: percentToFraction(value['net_margin_pct']),
+    roe: percentToFraction(value['roe_pct']),
+    debtToEquity: optionalNumber(value['debt_to_equity']),
     asOf: value['last_updated'],
   };
+}
+
+function parseInsights(
+  value: unknown,
+  selfTicker: string,
+): CompanyInsights | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const normalizedSelf = selfTicker.trim().toUpperCase();
+  const peers: string[] = [];
+  if (Array.isArray(value['peers'])) {
+    const seen = new Set<string>();
+    for (const item of value['peers']) {
+      if (typeof item !== 'string') {
+        continue;
+      }
+      const symbol = item.trim().toUpperCase();
+      if (symbol === '' || symbol === normalizedSelf || seen.has(symbol)) {
+        continue;
+      }
+      seen.add(symbol);
+      peers.push(symbol);
+    }
+  }
+  const recommendations = parseRecommendations(value['recommendations']);
+  const earnings = parseEarnings(value['earnings']);
+  const asOf = optionalText(value['last_updated']) ?? new Date().toISOString();
+  if (peers.length === 0 && !recommendations && earnings.length === 0) {
+    return undefined;
+  }
+  return {peers, recommendations, earnings, asOf};
+}
+
+function parseRecommendations(value: unknown): AnalystConsensus | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+  const period = optionalText(value['period']);
+  const strongBuy = optionalNonNegativeNumber(value['strong_buy']);
+  const buy = optionalNonNegativeNumber(value['buy']);
+  const hold = optionalNonNegativeNumber(value['hold']);
+  const sell = optionalNonNegativeNumber(value['sell']);
+  const strongSell = optionalNonNegativeNumber(value['strong_sell']);
+  if (
+    !period ||
+    strongBuy === undefined ||
+    buy === undefined ||
+    hold === undefined ||
+    sell === undefined ||
+    strongSell === undefined
+  ) {
+    return undefined;
+  }
+  const total = strongBuy + buy + hold + sell + strongSell;
+  if (total <= 0) {
+    return undefined;
+  }
+  return {period, strongBuy, buy, hold, sell, strongSell};
+}
+
+function parseEarnings(value: unknown): EarningsQuarter[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const quarters: EarningsQuarter[] = [];
+  for (const item of value) {
+    if (!isRecord(item)) {
+      continue;
+    }
+    const period = optionalText(item['period']);
+    if (!period) {
+      continue;
+    }
+    quarters.push({
+      period,
+      quarter: optionalNumber(item['quarter']),
+      year: optionalNumber(item['year']),
+      actual: optionalNumber(item['actual']),
+      estimate: optionalNumber(item['estimate']),
+      surprisePct: percentToFraction(item['surprise_pct']),
+    });
+  }
+  return quarters;
 }
 
 function parsePrices(value: unknown): PricePoint[] {
@@ -240,10 +356,19 @@ function optionalNumber(value: unknown): number | undefined {
   return isFiniteNumber(value) ? value : undefined;
 }
 
+function optionalNonNegativeNumber(value: unknown): number | undefined {
+  return isFiniteNumber(value) && value >= 0 ? value : undefined;
+}
+
 function optionalText(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() !== ''
     ? value.trim()
     : undefined;
+}
+
+function optionalWebUrl(value: unknown): string | undefined {
+  const url = optionalText(value);
+  return url !== undefined && /^https?:\/\//i.test(url) ? url : undefined;
 }
 
 function isFiniteNumber(value: unknown): value is number {
