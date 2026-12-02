@@ -5,9 +5,11 @@ import {CompanySearch} from '../components/company_search';
 import {PageHeading} from '../components/page_heading';
 import {ResearchChat} from '../components/research_chat';
 import {WatchButton} from '../components/watch_button';
+import {POPULAR_TICKERS} from '../content/popular_tickers';
 import {useAiConnection} from '../lib/ai/use_connection';
 import {useDocumentTitle} from '../lib/hooks';
 import {parseTickerInput} from '../lib/ticker';
+import {useRecentTickers} from '../lib/use_recent_tickers';
 import {useWatchlist} from '../lib/use_watchlist';
 
 /**
@@ -34,6 +36,7 @@ export function ResearchPage() {
 function ResearchStart() {
   useDocumentTitle('Research · TickerLens');
   const watchlist = useWatchlist();
+  const recent = useRecentTickers();
   return (
     <div className="app-page container">
       <PageHeading eyebrow="Research" title="Research a stock">
@@ -44,6 +47,23 @@ function ResearchStart() {
       </PageHeading>
       <div className="research__search">
         <CompanySearch />
+        {recent.length > 0 && (
+          <nav aria-label="Recently viewed" className="research__shortcuts">
+            <p className="research__shortcuts-label">Recently viewed:</p>
+            <ul className="chip-list">
+              {recent.map(ticker => (
+                <li key={ticker}>
+                  <Link
+                    className="chip chip--mono"
+                    to={`/company/${encodeURIComponent(ticker)}`}
+                  >
+                    {ticker}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </nav>
+        )}
         {watchlist.length > 0 && (
           <nav aria-label="Your watchlist" className="research__shortcuts">
             <p className="research__shortcuts-label">
@@ -63,6 +83,22 @@ function ResearchStart() {
             </ul>
           </nav>
         )}
+        <nav aria-label="Popular companies" className="research__shortcuts">
+          <p className="research__shortcuts-label">Popular companies:</p>
+          <ul className="chip-list">
+            {POPULAR_TICKERS.map(item => (
+              <li key={item.ticker}>
+                <Link
+                  className="chip"
+                  to={`/company/${encodeURIComponent(item.ticker)}`}
+                >
+                  <span className="chip__ticker">{item.ticker}</span>{' '}
+                  {item.label}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </nav>
       </div>
     </div>
   );
