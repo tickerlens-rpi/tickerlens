@@ -13,20 +13,29 @@ import {useAiConnection} from '../lib/ai/use_connection';
 import {formatUpdatedAt} from '../lib/format';
 import {shortName} from '../lib/text';
 import {useAsync} from '../lib/use_async';
+import type {WeeklyVolatilityInsight} from '../lib/volatility';
 import {ResearchDisclaimer} from './research_disclaimer';
+import {SkeletonBlock} from './skeleton';
 import {SourceTag} from './source_tag';
 
 interface NewsSummaryProps {
   company: Company;
+  /** Optional plain-language weekly volatility note computed from 1Y history. */
+  volatility?: WeeklyVolatilityInsight;
+  /** Notifies parent (e.g. for Markdown brief export) when a summary is ready. */
+  onSummaryLoaded?: (summary: Summary | undefined) => void;
 }
 
 /**
  * "What's happening": recent news condensed by AI into a few plain-language
  * bullets (requirement F6), each with its source (F7) and the disclaimer
- * underneath (F8). The sample data comes with written summaries; with real
- * data the reader's own connected AI writes one when asked.
+ * underneath (F8), plus optional weekly movement context and strengths/concerns.
  */
-export function NewsSummary({company}: NewsSummaryProps) {
+export function NewsSummary({
+  company,
+  volatility,
+  onSummaryLoaded,
+}: NewsSummaryProps) {
   const client = useResearchClient();
   const titleId = useId();
   const loadSummary = useCallback(
@@ -35,9 +44,15 @@ export function NewsSummary({company}: NewsSummaryProps) {
   );
   const summary = useAsync(loadSummary);
 
+  useEffect(() => {
+    if (onSummaryLoaded && summary.status === 'ready') {
+      onSummaryLoaded(summary.value);
+    }
+  }, [onSummaryLoaded, summary]);
+
   let body;
   if (summary.status === 'loading') {
-    body = <p className="research__empty">Summarizing the latest news…</p>;
+    body = <SkeletonBlock lines={4} label="Summarizing the latest news…" />;
   } else if (summary.status === 'error') {
     body = (
       <p className="research__empty">
@@ -49,7 +64,13 @@ export function NewsSummary({company}: NewsSummaryProps) {
   } else if (client.usesSampleData) {
     body = <NotEnoughNews company={company} />;
   } else {
-    body = <AiSummary key={company.ticker} company={company} />;
+    body = (
+      <AiSummary
+        key={company.ticker}
+        company={company}
+        onSummaryLoaded={onSummaryLoaded}
+      />
+    );
   }
 
   return (
@@ -57,12 +78,25 @@ export function NewsSummary({company}: NewsSummaryProps) {
       <h2 className="research__heading" id={titleId}>
         What’s happening
       </h2>
+      {volatility && (
+        <div
+          className={`volatility-strip volatility-strip--${volatility.level}`}
+        >
+          <p className="volatility-strip__headline">{volatility.headline}</p>
+          <p className="volatility-strip__detail">{volatility.detail}</p>
+        </div>
+      )}
       {body}
     </section>
   );
 }
 
 function SummaryBullets({summary}: {summary: Summary}) {
+  const hasStrengths =
+    summary.strengths !== undefined && summary.strengths.length > 0;
+  const hasConcerns =
+    summary.concerns !== undefined && summary.concerns.length > 0;
+
   return (
     <>
       <p className="summary__intro">
@@ -76,6 +110,36 @@ function SummaryBullets({summary}: {summary: Summary}) {
           </li>
         ))}
       </ul>
+      {(hasStrengths || hasConcerns) && (
+        <div className="summary__split">
+          {hasStrengths && (
+            <div className="summary__split-col">
+              <h3 className="summary__split-title summary__split-title--good">
+                Strengths
+              </h3>
+              {summary.strengths?.map((point, index) => (
+                <p key={index} className="summary__takeaway">
+                  <span aria-hidden="true">+ </span>
+                  {point}
+                </p>
+              ))}
+            </div>
+          )}
+          {hasConcerns && (
+            <div className="summary__split-col">
+              <h3 className="summary__split-title summary__split-title--bad">
+                Concerns
+              </h3>
+              {summary.concerns?.map((point, index) => (
+                <p key={index} className="summary__takeaway">
+                  <span aria-hidden="true">− </span>
+                  {point}
+                </p>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       <ResearchDisclaimer context="ai" />
     </>
   );
@@ -101,7 +165,13 @@ type AiSummaryState =
  * The summary written by the reader's own AI. It runs only when asked,
  * because it uses the reader's account, and is kept for a few hours.
  */
-function AiSummary({company}: {company: Company}) {
+function AiSummary({
+  company,
+  onSummaryLoaded,
+}: {
+  company: Company;
+  onSummaryLoaded?: (summary: Summary | undefined) => void;
+}) {
   const client = useResearchClient();
   const connection = useAiConnection();
   const [state, setState] = useState<AiSummaryState>(() => {
@@ -109,6 +179,12 @@ function AiSummary({company}: {company: Company}) {
     return cached ? {kind: 'ready', ...cached} : {kind: 'idle'};
   });
   const abortRef = useRef<AbortController | undefined>(undefined);
+
+  useEffect(() => {
+    if (onSummaryLoaded && state.kind === 'ready') {
+      onSummaryLoaded(state.summary);
+    }
+  }, [onSummaryLoaded, state]);
 
   // Stop a summary still being written when the page goes away.
   useEffect(() => () => abortRef.current?.abort(), []);
@@ -206,7 +282,7 @@ function AiSummary({company}: {company: Company}) {
       ) : (
         <p className="research__empty">
           {product} can read the latest news about {shortName(company)} and sum
-          it up in a few sentences, each with its source.
+          it up in a few plain-English sentences, each with its source.
         </p>
       )}
       {state.kind === 'working' ? (

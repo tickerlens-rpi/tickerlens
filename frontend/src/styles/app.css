@@ -352,10 +352,29 @@ main:focus {
 }
 
 @media (max-width: 639px) {
-  /* Text size also lives in Settings; keep the phone header to two rows. */
+  /* Text size also lives in Settings; keep the phone header to two compact rows. */
   .site-header__actions .text-size,
   .ai-status__long {
     display: none;
+  }
+
+  .wordmark {
+    gap: 0.4rem;
+    font-size: 1.15rem;
+  }
+
+  .wordmark__mark {
+    width: 1.45rem;
+    height: 1.45rem;
+  }
+
+  .site-header__actions {
+    gap: 0.45rem;
+  }
+
+  .quick-search-trigger,
+  .ai-status {
+    padding: 0.3rem 0.6rem;
   }
 }
 
@@ -649,6 +668,44 @@ main:focus {
   background: var(--lens-tint);
   font-size: var(--text-sm);
   color: var(--ink-2);
+}
+
+.chat__disclaimer--live {
+  border-left: 3px solid var(--lens);
+  border-radius: 0 var(--radius) var(--radius) 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+
+.chat__context-badge {
+  display: inline-block;
+  margin-right: 0.25rem;
+  padding: 0.08rem 0.45rem;
+  border-radius: 999px;
+  background: var(--lens);
+  color: var(--paper);
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 500;
+}
+
+.chat--compact {
+  gap: 0.95rem;
+}
+
+.chat--compact .chat__title {
+  font-size: var(--text-lg);
+}
+
+.chat--compact .chat__log {
+  max-height: 24rem;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+.chat--compact .chip {
+  padding: 0.3rem 0.68rem;
+  font-size: var(--text-xs);
 }
 
 .chat__thinking {

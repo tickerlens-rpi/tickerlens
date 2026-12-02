@@ -29,7 +29,8 @@ const CONTENT_SECURITY_POLICY = [
   "script-src 'self'",
   // React writes inline `style` attributes (for example the sparkline).
   "style-src 'self' 'unsafe-inline'",
-  "img-src 'self' data:",
+  // Company profile logos load from HTTPS (with a monogram fallback on error).
+  "img-src 'self' data: https:",
   "font-src 'self' data:",
   `connect-src ${CONNECT_SOURCES.join(' ')}`,
   "object-src 'none'",

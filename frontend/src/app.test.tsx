@@ -69,7 +69,9 @@ describe('AppRoutes', () => {
     expect(
       await screen.findByRole('heading', {level: 1, name: 'Nike, Inc.'}),
     ).toBeInTheDocument();
-    expect(screen.getByRole('search')).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', {name: 'Quick search companies'}),
+    ).toBeInTheDocument();
     expect(screen.getByRole('link', {name: 'Research'})).toHaveAttribute(
       'aria-current',
       'page',

@@ -44,7 +44,8 @@ export function LocalDataPanel({onCleared}: LocalDataPanelProps) {
           chose that.
         </li>
         <li>
-          <strong>Watchlist and notes</strong>: saved in this browser.
+          <strong>Watchlist, notes and recent companies</strong>: saved in this
+          browser.
         </li>
         <li>
           <strong>Text size</strong>: saved in this browser.
@@ -54,8 +55,9 @@ export function LocalDataPanel({onCleared}: LocalDataPanelProps) {
           so reopening a company does not ask your AI again.
         </li>
         <li>
-          <strong>Conversations</strong>: not saved. They disappear when you
-          leave the research page.
+          <strong>Conversations</strong>: kept only for this browser tab and
+          cleared when you close the tab, start a new conversation, or delete
+          all data.
         </li>
       </ul>
       <p>

@@ -1,24 +1,29 @@
-import {useCallback, useId} from 'react';
+import {useCallback, useId, useState} from 'react';
 import type {Company} from '../data/research';
 import {useResearchClient} from '../data/research_context';
 import {formatLongDate} from '../lib/format';
 import {shortName} from '../lib/text';
 import {useAsync} from '../lib/use_async';
+import {SkeletonBlock} from './skeleton';
 
-/** Articles shown at once (acceptance test for requirement F5). */
+/** Articles shown at once before expanding (acceptance test for requirement F5). */
 export const NEWS_LIMIT = 5;
 
 interface NewsListProps {
   company: Company;
+  /** Optional callback to ask the AI copilot about a specific headline. */
+  onAskAi?: (prompt: string) => void;
 }
 
 /**
  * The latest articles about the company from more than one publisher, each
- * with its headline, publisher, date and a link to the original (F5).
+ * with its headline, optional summary snippet, publisher, date, original link
+ * (F5) and an optional "Ask AI" shortcut.
  */
-export function NewsList({company}: NewsListProps) {
+export function NewsList({company, onAskAi}: NewsListProps) {
   const client = useResearchClient();
   const titleId = useId();
+  const [expanded, setExpanded] = useState(false);
   const loadNews = useCallback(
     () => client.getNews(company.ticker),
     [client, company.ticker],
@@ -27,7 +32,7 @@ export function NewsList({company}: NewsListProps) {
 
   let body;
   if (news.status === 'loading') {
-    body = <p className="research__empty">Loading the latest news…</p>;
+    body = <SkeletonBlock lines={5} label="Loading the latest news…" />;
   } else if (news.status === 'error') {
     body = (
       <p className="research__empty">
@@ -41,33 +46,66 @@ export function NewsList({company}: NewsListProps) {
       </p>
     );
   } else {
+    const visible = expanded ? news.value : news.value.slice(0, NEWS_LIMIT);
+    const hiddenCount = news.value.length - NEWS_LIMIT;
     body = (
-      <ul className="news__list">
-        {news.value.slice(0, NEWS_LIMIT).map(article => (
-          <li key={article.id} className="news__item">
-            <a
-              className="news__headline"
-              href={article.url}
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              {article.headline}
-              <span className="visually-hidden"> (opens in a new tab)</span>
-            </a>
-            <p className="news__meta">
-              {article.publisher}
-              {article.publishedAt && (
-                <>
-                  {' · '}
-                  <time dateTime={article.publishedAt}>
-                    {formatLongDate(article.publishedAt)}
-                  </time>
-                </>
+      <>
+        <ul className="news__list">
+          {visible.map(article => (
+            <li key={article.id} className="news__item">
+              <a
+                className="news__headline"
+                href={article.url}
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                {article.headline}
+                <span className="visually-hidden"> (opens in a new tab)</span>
+              </a>
+              {article.summary && (
+                <p className="news__snippet">{article.summary}</p>
               )}
-            </p>
-          </li>
-        ))}
-      </ul>
+              <div className="news__footer">
+                <p className="news__meta">
+                  {article.publisher}
+                  {article.publishedAt && (
+                    <>
+                      {' · '}
+                      <time dateTime={article.publishedAt}>
+                        {formatLongDate(article.publishedAt)}
+                      </time>
+                    </>
+                  )}
+                </p>
+                {onAskAi && (
+                  <button
+                    type="button"
+                    className="news__ask"
+                    onClick={() =>
+                      onAskAi(
+                        `In plain English, what does this news story mean for ${shortName(company)} (${company.ticker}): "${article.headline}" (${article.publisher})?`,
+                      )
+                    }
+                  >
+                    Ask AI
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            className="news__more"
+            onClick={() => setExpanded(current => !current)}
+          >
+            {expanded
+              ? 'Show fewer articles'
+              : `Show ${hiddenCount} more ${hiddenCount === 1 ? 'article' : 'articles'}`}
+          </button>
+        )}
+      </>
     );
   }
 

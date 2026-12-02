@@ -3,7 +3,12 @@ import type {Company, Overview} from '../data/research';
 import {SAMPLE_COMPANIES} from '../data/sample/companies';
 import {SampleResearchClient} from '../data/sample_research_client';
 import {countWords} from '../lib/text';
-import {KEY_FIGURES, MAX_EXPLANATION_WORDS, NOT_AVAILABLE} from './key_figures';
+import {
+  EXTENDED_FIGURES,
+  KEY_FIGURES,
+  MAX_EXPLANATION_WORDS,
+  NOT_AVAILABLE,
+} from './key_figures';
 import type {KeyFigure, KeyFigureId} from './key_figures';
 
 const client = new SampleResearchClient();
@@ -90,4 +95,20 @@ describe('KEY_FIGURES', () => {
     expect(figure('peRatio').value(overview)).toBe('n/a');
     expect(figure('peRatio').explain(overview, company)).toMatch(/lost money/);
   });
+
+  it.each(SAMPLE_COMPANIES.map(company => company.ticker))(
+    'explains every available extended figure for %s in 60 words or fewer',
+    async ticker => {
+      const [company, overview] = await sample(ticker);
+      const tooLong = EXTENDED_FIGURES.filter(entry =>
+        entry.isAvailable(overview),
+      )
+        .map(entry => ({
+          label: entry.label,
+          words: countWords(entry.explain(overview, company)),
+        }))
+        .filter(entry => entry.words > MAX_EXPLANATION_WORDS);
+      expect(tooLong).toEqual([]);
+    },
+  );
 });

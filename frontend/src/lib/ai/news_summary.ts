@@ -29,8 +29,8 @@ const CACHE_KEY_PREFIX = `${STORAGE_PREFIX}newsSummary.`;
 
 /** The instructions the model gets. */
 export const SUMMARY_SYSTEM_PROMPT = [
-  'You write the news summary inside TickerLens, a stock research tool for beginner investors.',
-  'You get numbered news articles about one company. Summarise what is happening with the company in 3 to 5 bullets.',
+  'You write the news summary inside TickerLens, a stock research tool for everyday beginner investors.',
+  'You get numbered news articles about one company. Summarise what is happening with the company in 3 to 5 bullets, plus up to 2 short plain-language strengths and up to 2 short plain-language concerns grounded strictly in the articles.',
   'Rules:',
   '- Use only facts stated in the articles. Do not add anything from your own knowledge.',
   '- Each bullet is one plain-language sentence of at most 30 words. Explain any financial term in a few words.',
@@ -38,7 +38,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
   '- Be neutral. Never predict prices and never say whether to buy, sell or hold.',
   '- If fewer than 3 articles are really about this company, write fewer bullets. If none are, return an empty list.',
   'Answer with JSON only, no other text, in exactly this shape:',
-  '{"bullets": [{"text": "One sentence.", "source": 1}]}',
+  '{"bullets": [{"text": "One sentence.", "source": 1}], "strengths": ["Short strength."], "concerns": ["Short concern."]}',
 ].join('\n');
 
 /** Picks the articles to summarise: the newest few, newest first. */
@@ -72,16 +72,24 @@ export function buildSummaryRequest(
   return lines.join('\n').trimEnd();
 }
 
+/** Parsed bullets plus optional plain-language strengths and concerns. */
+export interface ParsedSummaryDetails {
+  bullets: NewsSummary['bullets'];
+  strengths?: string[];
+  concerns?: string[];
+}
+
 /**
  * Reads the model's answer. Keeps at most five bullets, each with non-empty
- * text and a source number that matches an article.
+ * text and a source number that matches an article, plus optional strengths
+ * and concerns lists.
  *
  * @throws AiError when the answer is not the JSON that was asked for.
  */
-export function parseSummary(
+export function parseSummaryDetails(
   answer: string,
   articles: readonly NewsArticle[],
-): NewsSummary['bullets'] {
+): ParsedSummaryDetails {
   const start = answer.indexOf('{');
   const end = answer.lastIndexOf('}');
   let parsed: unknown;
@@ -111,7 +119,33 @@ export function parseSummary(
       break;
     }
   }
-  return bullets;
+  const strengths = parseTakeaways(parsed.strengths);
+  const concerns = parseTakeaways(parsed.concerns);
+  return {bullets, strengths, concerns};
+}
+
+/**
+ * Reads the model's answer and returns its sourced bullets.
+ *
+ * @throws AiError when the answer is not the JSON that was asked for.
+ */
+export function parseSummary(
+  answer: string,
+  articles: readonly NewsArticle[],
+): NewsSummary['bullets'] {
+  return parseSummaryDetails(answer, articles).bullets;
+}
+
+function parseTakeaways(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const items = value
+    .filter((entry): entry is string => typeof entry === 'string')
+    .map(entry => entry.replace(/\s+/g, ' ').trim())
+    .filter(entry => entry !== '')
+    .slice(0, 3);
+  return items.length > 0 ? items : undefined;
 }
 
 interface SummarizeOptions {
@@ -142,8 +176,11 @@ export async function summarizeNews({
     },
     signal,
   });
+  const parsed = parseSummaryDetails(answer, chosen);
   return {
-    bullets: parseSummary(answer, chosen),
+    bullets: parsed.bullets,
+    strengths: parsed.strengths,
+    concerns: parsed.concerns,
     generatedAt: new Date().toISOString(),
   };
 }
@@ -186,6 +223,8 @@ function isCachedSummary(value: unknown): value is CachedSummary {
     isRecord(value.summary) &&
     typeof value.summary.generatedAt === 'string' &&
     Array.isArray(value.summary.bullets) &&
+    isOptionalStringArray(value.summary.strengths) &&
+    isOptionalStringArray(value.summary.concerns) &&
     value.summary.bullets.every(
       bullet =>
         isRecord(bullet) &&
@@ -198,6 +237,13 @@ function isCachedSummary(value: unknown): value is CachedSummary {
         // A stored link ends up in an href: only web links.
         /^https?:\/\//i.test(bullet.source.url),
     )
+  );
+}
+
+function isOptionalStringArray(value: unknown): boolean {
+  return (
+    value === undefined ||
+    (Array.isArray(value) && value.every(entry => typeof entry === 'string'))
   );
 }
 

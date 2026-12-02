@@ -1,26 +1,37 @@
-import {useCallback} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import type {ReactNode} from 'react';
 import {Link, Navigate, useParams} from 'react-router';
+import {AiCopilot} from '../components/ai_copilot';
+import {CompanyInsightsPanel} from '../components/company_insights';
 import {CompanySearch} from '../components/company_search';
 import {NewsList} from '../components/news_list';
-import {NewsSummary} from '../components/news_summary';
 import {OverviewFigures} from '../components/overview_figures';
 import {PriceChart} from '../components/price_chart';
 import {QuoteHeader} from '../components/quote_header';
+import type {PendingChatPrompt} from '../components/research_chat';
 import {ResearchDisclaimer} from '../components/research_disclaimer';
 import {SampleDataNotice} from '../components/sample_data_notice';
+import {FiguresSkeleton, QuoteSkeleton} from '../components/skeleton';
 import {WatchButton} from '../components/watch_button';
-import type {Company} from '../data/research';
+import type {ChartRange, Company, NewsSummary} from '../data/research';
 import {useResearchClient} from '../data/research_context';
+import {
+  buildResearchMarkdown,
+  downloadMarkdownFile,
+} from '../lib/export_markdown';
 import {useDocumentTitle} from '../lib/hooks';
+import {recordRecentTicker} from '../lib/recent_tickers';
+import type {ResearchContext} from '../lib/research_prompt';
+import {shortName} from '../lib/text';
 import {normalizeTicker} from '../lib/ticker';
 import {useAsync} from '../lib/use_async';
+import {analyzeWeeklyVolatility} from '../lib/volatility';
 import {ResearchLayout} from '../sections/research_layout';
 
 /**
- * One company's research page, at /company/:ticker. Everything a reader
- * needs sits on this single page: the price and key figures with
- * explanations, the chart, the AI news summary with sources, and the news.
+ * One company's research workbench, at /company/:ticker. Pairs the price
+ * chart, plain-language key figures, analyst/profit highlights and news on
+ * the left with a sticky AI Research Copilot on the right.
  */
 export function CompanyPage() {
   const {ticker = ''} = useParams();
@@ -39,44 +50,130 @@ export function CompanyPage() {
 
   let body: ReactNode;
   if (company.status === 'loading') {
-    body = (
-      <p className="research__status" role="status">
-        Loading {symbol}…
-      </p>
-    );
+    body = <QuoteSkeleton label={`Loading ${symbol}…`} />;
   } else if (company.status === 'error') {
     body = <LoadFailed symbol={symbol} />;
   } else if (!company.value) {
     body = <CompanyNotFound symbol={symbol} />;
   } else {
-    body = <CompanyResearch company={company.value} />;
+    body = (
+      <CompanyResearch key={company.value.ticker} company={company.value} />
+    );
   }
 
-  return (
-    <ResearchLayout>
-      <div className="research__searchbar">
-        <CompanySearch variant="compact" />
-      </div>
-      {body}
-    </ResearchLayout>
-  );
+  return <ResearchLayout>{body}</ResearchLayout>;
 }
 
 function CompanyResearch({company}: {company: Company}) {
   const client = useResearchClient();
   useDocumentTitle(`${company.name} (${company.ticker}) · TickerLens`);
+
+  useEffect(() => {
+    recordRecentTicker(company.ticker);
+  }, [company.ticker]);
+
   const loadOverview = useCallback(
     () => client.getOverview(company.ticker),
     [client, company.ticker],
   );
+  const loadYearHistory = useCallback(
+    () => client.getPriceHistory(company.ticker, '1Y'),
+    [client, company.ticker],
+  );
+  const loadInsights = useCallback(
+    () =>
+      client.getInsights
+        ? client.getInsights(company.ticker)
+        : Promise.resolve(undefined),
+    [client, company.ticker],
+  );
+  const loadNews = useCallback(
+    () => client.getNews(company.ticker),
+    [client, company.ticker],
+  );
+
   const overview = useAsync(loadOverview);
+  const yearHistory = useAsync(loadYearHistory);
+  const insights = useAsync(loadInsights);
+  const news = useAsync(loadNews);
+
+  const [periodChange, setPeriodChange] = useState<{
+    range: ChartRange;
+    change: number;
+  }>();
+  const [loadedSummary, setLoadedSummary] = useState<NewsSummary>();
+  const [pendingPrompt, setPendingPrompt] = useState<PendingChatPrompt>();
+  const promptCounterRef = useRef(0);
+
   const figures = overview.status === 'ready' ? overview.value : undefined;
+  const insightsData = insights.status === 'ready' ? insights.value : undefined;
+  const articles = news.status === 'ready' ? news.value : undefined;
+
+  const volatility = useMemo(() => {
+    if (yearHistory.status !== 'ready') {
+      return undefined;
+    }
+    return analyzeWeeklyVolatility(
+      yearHistory.value,
+      shortName(company),
+      figures?.weekChange,
+    );
+  }, [company, figures?.weekChange, yearHistory]);
+
+  const researchContext: ResearchContext = useMemo(
+    () => ({
+      company,
+      overview: figures,
+      insights: insightsData,
+      periodReturn: periodChange,
+      volatility,
+      news: articles,
+      usesSampleData: client.usesSampleData,
+    }),
+    [
+      articles,
+      client.usesSampleData,
+      company,
+      figures,
+      insightsData,
+      periodChange,
+      volatility,
+    ],
+  );
+
+  const askCopilot = useCallback((text: string) => {
+    promptCounterRef.current += 1;
+    setPendingPrompt({id: promptCounterRef.current, text});
+  }, []);
+
+  function exportBrief() {
+    const markdown = buildResearchMarkdown({
+      company,
+      overview: figures,
+      periodChange,
+      volatility,
+      summary: loadedSummary,
+      insights: insightsData,
+      news: articles,
+      usesSampleData: client.usesSampleData,
+    });
+    downloadMarkdownFile(
+      `${company.ticker.toLowerCase()}-research-brief.md`,
+      markdown,
+    );
+  }
 
   let overviewBody: ReactNode;
   if (figures) {
-    overviewBody = <OverviewFigures company={company} overview={figures} />;
+    overviewBody = (
+      <OverviewFigures
+        company={company}
+        overview={figures}
+        onAskAi={askCopilot}
+      />
+    );
   } else if (overview.status === 'loading') {
-    overviewBody = <p className="research__empty">Loading key figures…</p>;
+    overviewBody = <FiguresSkeleton />;
   } else if (overview.status === 'error') {
     overviewBody = (
       <p className="research__empty">
@@ -94,22 +191,50 @@ function CompanyResearch({company}: {company: Company}) {
   return (
     <>
       {client.usesSampleData && <SampleDataNotice />}
-      <QuoteHeader company={company} overview={figures} />
-      <div className="research__actions">
-        <WatchButton ticker={company.ticker} />
-        <Link
-          className="button"
-          to={`/research/${encodeURIComponent(company.ticker)}`}
-        >
-          Ask AI about {company.ticker}
-        </Link>
-      </div>
+      <QuoteHeader
+        company={company}
+        overview={figures}
+        actions={
+          <div className="research__actions">
+            <WatchButton ticker={company.ticker} />
+            <Link
+              className="button"
+              to={`/research/${encodeURIComponent(company.ticker)}`}
+            >
+              Ask AI about {company.ticker}
+            </Link>
+            <button type="button" className="button" onClick={exportBrief}>
+              Export brief
+            </button>
+          </div>
+        }
+      />
       <ResearchDisclaimer />
-      {overviewBody}
-      <div className="research__grid">
-        <PriceChart ticker={company.ticker} companyName={company.name} />
-        <NewsSummary company={company} />
-        <NewsList company={company} />
+      <div className="workbench">
+        <div className="workbench__main">
+          <PriceChart
+            ticker={company.ticker}
+            companyName={company.name}
+            onPeriodChange={setPeriodChange}
+          />
+          {overviewBody}
+          <CompanyInsightsPanel
+            company={company}
+            insights={insightsData}
+            loading={insights.status === 'loading'}
+            onAskAi={askCopilot}
+          />
+          <NewsList company={company} onAskAi={askCopilot} />
+        </div>
+        <div className="workbench__aside">
+          <AiCopilot
+            company={company}
+            context={researchContext}
+            volatility={volatility}
+            pendingPrompt={pendingPrompt}
+            onSummaryLoaded={setLoadedSummary}
+          />
+        </div>
       </div>
     </>
   );

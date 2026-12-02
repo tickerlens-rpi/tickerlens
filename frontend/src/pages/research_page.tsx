@@ -1,4 +1,4 @@
-import {useState} from 'react';
+import {useCallback, useMemo, useState} from 'react';
 import {Link, Navigate, useNavigate, useParams} from 'react-router';
 import {AiConnectionForm} from '../components/ai_connection_form';
 import {CompanySearch} from '../components/company_search';
@@ -6,15 +6,19 @@ import {PageHeading} from '../components/page_heading';
 import {ResearchChat} from '../components/research_chat';
 import {WatchButton} from '../components/watch_button';
 import {POPULAR_TICKERS} from '../content/popular_tickers';
+import {useResearchClient} from '../data/research_context';
 import {useAiConnection} from '../lib/ai/use_connection';
 import {useDocumentTitle} from '../lib/hooks';
+import {hasResearchContext} from '../lib/research_prompt';
+import type {ResearchContext} from '../lib/research_prompt';
 import {parseTickerInput} from '../lib/ticker';
+import {useAsync} from '../lib/use_async';
 import {useRecentTickers} from '../lib/use_recent_tickers';
 import {useWatchlist} from '../lib/use_watchlist';
 
 /**
  * Research at `/research` (pick a company) and `/research/:ticker`, where the
- * user can ask their connected AI about one stock.
+ * user can ask their connected AI about one stock in plain English.
  */
 export function ResearchPage() {
   const {ticker: raw} = useParams();
@@ -104,14 +108,39 @@ function ResearchStart() {
   );
 }
 
-/** One ticker: the chat, or connecting an AI first. */
+/** One ticker: context-aware full-page chat, or connecting an AI first. */
 function TickerResearch({ticker}: {ticker: string}) {
   useDocumentTitle(`${ticker} · Ask AI · TickerLens`);
+  const client = useResearchClient();
   const connection = useAiConnection();
   const navigate = useNavigate();
   // If the user connects on this page, put them straight into the chat box.
   const [connectedOnArrival] = useState(connection !== undefined);
   const companyHref = `/company/${encodeURIComponent(ticker)}`;
+
+  const loadContext = useCallback(async (): Promise<ResearchContext> => {
+    const [company, overview, insights, news] = await Promise.all([
+      client.getCompany(ticker).catch(() => undefined),
+      client.getOverview(ticker).catch(() => undefined),
+      client.getInsights
+        ? client.getInsights(ticker).catch(() => undefined)
+        : Promise.resolve(undefined),
+      client.getNews(ticker).catch(() => []),
+    ]);
+    return {
+      company,
+      overview,
+      insights,
+      news,
+      usesSampleData: client.usesSampleData,
+    };
+  }, [client, ticker]);
+  const loaded = useAsync(loadContext);
+  const context = useMemo(
+    () => (loaded.status === 'ready' ? loaded.value : undefined),
+    [loaded],
+  );
+  const contextAvailable = hasResearchContext(context);
 
   return (
     <div className="app-page container">
@@ -137,17 +166,30 @@ function TickerResearch({ticker}: {ticker: string}) {
       <div className="research__body">
         <aside className="notice" aria-labelledby="notice-title">
           <p className="notice__tag" id="notice-title">
-            Answers come from the AI’s training
+            {contextAvailable
+              ? context?.usesSampleData
+                ? 'Using sample figures & news'
+                : 'Using live figures & news'
+              : 'Answers come from the AI’s training'}
           </p>
+          {contextAvailable ? (
+            <p>
+              TickerLens shares {ticker}’s current figures, recent profit
+              reports and latest headlines with your AI behind the scenes so it
+              can explain them in plain English. View the full chart and sources
+              on the <Link to={companyHref}>{ticker} company page</Link>.
+            </p>
+          ) : (
+            <p>
+              This chat answers from what the AI learned during training, which
+              can be a year or more out of date. For today’s price, key figures
+              and news, open the{' '}
+              <Link to={companyHref}>{ticker} company page</Link>.
+            </p>
+          )}
           <p>
-            This chat answers from what the AI learned during training, which
-            can be a year or more out of date. For today’s price, key figures
-            and news, open the{' '}
-            <Link to={companyHref}>{ticker} company page</Link>.
-          </p>
-          <p>
-            Always check the current price and recent news on your brokerage or
-            a finance site before deciding anything.
+            For learning and research only — always verify figures on your
+            brokerage before making any financial decision.
           </p>
         </aside>
         {connection ? (
@@ -155,6 +197,7 @@ function TickerResearch({ticker}: {ticker: string}) {
             key={`${ticker}:${connection.provider}:${connection.model}`}
             ticker={ticker}
             connection={connection}
+            context={context}
             autoFocus={!connectedOnArrival}
           />
         ) : (
@@ -163,8 +206,8 @@ function TickerResearch({ticker}: {ticker: string}) {
               Connect an AI to ask about {ticker}
             </h2>
             <p className="connect-card__lede">
-              TickerLens uses your own Claude or ChatGPT account. Your sign-in
-              stays on this computer. You only need to do this once.
+              TickerLens uses your own Claude, ChatGPT or Gemini account. Your
+              sign-in stays on this computer. You only need to do this once.
             </p>
             <AiConnectionForm />
           </section>
