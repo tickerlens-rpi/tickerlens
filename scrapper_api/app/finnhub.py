@@ -1,20 +1,25 @@
-"""Finnhub provider: company overview figures and company news.
+"""Finnhub provider: company overview figures, news, and company insights.
 
 Free tier: 60 calls/minute. The API key is sent in a header (not the URL), so it
 can never show up in an error message or a log line.
 """
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import math
+import re
 import time
 from urllib.parse import urlsplit
 import httpx
-from app.abstract_classes import NewsProvider, OverviewProvider
+from app.abstract_classes import InsightsProvider, NewsProvider, OverviewProvider
 from app.errors import ProviderError, TickerNotFound
 from app.models import Article
 from app.news_links import LinkResolver, host_of
 
 BASE_URL = "https://finnhub.io/api/v1"
 NEWS_WINDOW_DAYS = 30
+MAX_PEERS = 6
+MAX_EARNINGS = 4
+PEER_PATTERN = re.compile(r"[A-Z0-9][A-Z0-9\-]{0,9}")
+ISO_DATE_PATTERN = re.compile(r"\d{4}-\d{2}-\d{2}")
 AGGREGATOR_SOURCES = {"yahoo"}  # Finnhub's feed name, not the outlet that wrote the story
 REDIRECT_HOST = "finnhub.io"
 # Time for finding real publishers. With Finnhub's own 15 s timeout this stays under the
@@ -77,6 +82,37 @@ def _http_url(value) -> str | None:
     return url
 
 
+def _iso_date(value) -> str | None:
+    text = _clean_str(value)
+    if not text or not ISO_DATE_PATTERN.fullmatch(text):
+        return None
+    try:
+        date.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def _int(value) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, float):
+        return int(value) if math.isfinite(value) and value.is_integer() else None
+    if isinstance(value, str):
+        try:
+            return int(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _nonneg_int(value) -> int | None:
+    number = _int(value)
+    return number if number is not None and number >= 0 else None
+
+
 def _first(metrics: dict, *keys: str) -> float | None:
     """First metric that exists. Finnhub has used more than one name for some figures."""
     for key in keys:
@@ -132,7 +168,7 @@ def _needs_lookup(article: Article) -> bool:
             and host_of(article.url) == REDIRECT_HOST)
 
 
-class FinnhubProvider(OverviewProvider, NewsProvider):
+class FinnhubProvider(OverviewProvider, NewsProvider, InsightsProvider):
     def __init__(self, api_key: str, links: LinkResolver | None = None):
         self._key = api_key
         # One resolver per provider, and main.py builds one provider, so its worker pool
@@ -207,6 +243,108 @@ class FinnhubProvider(OverviewProvider, NewsProvider):
                 summary=(item.get("summary") or "")[:300] or None,
             ))
         return self._pick_with_real_publishers(valid, limit)
+
+    def get_insights(self, ticker: str) -> dict:
+        symbol = _finnhub_symbol(ticker)
+        failures = 0
+        last_error: ProviderError | None = None
+
+        peers: list[str] = []
+        try:
+            peers = self._get_peers(symbol, ticker)
+        except ProviderError as e:
+            failures += 1
+            last_error = e
+
+        recommendations: dict | None = None
+        try:
+            recommendations = self._get_recommendations(symbol)
+        except ProviderError as e:
+            failures += 1
+            last_error = e
+
+        earnings: list[dict] = []
+        try:
+            earnings = self._get_earnings(symbol)
+        except ProviderError as e:
+            failures += 1
+            last_error = e
+
+        if failures == 3:
+            raise last_error or ProviderError("All Finnhub insights requests failed")
+
+        return {
+            "peers": peers,
+            "recommendations": recommendations,
+            "earnings": earnings,
+        }
+
+    def _get_peers(self, symbol: str, ticker: str) -> list[str]:
+        data = self._get("/stock/peers", symbol=symbol)
+        if not isinstance(data, list):
+            raise ProviderError("Unexpected Finnhub peers response")
+        peers, seen = [], set()
+        for raw in data:
+            if not isinstance(raw, str):
+                continue
+            peer = raw.strip().upper().replace(".", "-")
+            if not peer or peer == ticker or peer in seen or not PEER_PATTERN.fullmatch(peer):
+                continue
+            seen.add(peer)
+            peers.append(peer)
+            if len(peers) == MAX_PEERS:
+                break
+        return peers
+
+    def _get_recommendations(self, symbol: str) -> dict | None:
+        data = self._get("/stock/recommendation", symbol=symbol)
+        if not isinstance(data, list):
+            raise ProviderError("Unexpected Finnhub recommendation response")
+        valid = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            period = _iso_date(item.get("period"))
+            counts = (
+                _nonneg_int(item.get("strongBuy")),
+                _nonneg_int(item.get("buy")),
+                _nonneg_int(item.get("hold")),
+                _nonneg_int(item.get("sell")),
+                _nonneg_int(item.get("strongSell")),
+            )
+            if period is None or any(c is None for c in counts):
+                continue
+            valid.append({
+                "period": period,
+                "strong_buy": counts[0],
+                "buy": counts[1],
+                "hold": counts[2],
+                "sell": counts[3],
+                "strong_sell": counts[4],
+            })
+        return max(valid, key=lambda item: item["period"]) if valid else None
+
+    def _get_earnings(self, symbol: str) -> list[dict]:
+        data = self._get("/stock/earnings", symbol=symbol, limit=MAX_EARNINGS)
+        if not isinstance(data, list):
+            raise ProviderError("Unexpected Finnhub earnings response")
+        entries = []
+        for item in data:
+            if not isinstance(item, dict):
+                continue
+            period = _iso_date(item.get("period"))
+            if period is None:
+                continue
+            entries.append({
+                "period": period,
+                "quarter": _int(item.get("quarter")),
+                "year": _int(item.get("year")),
+                "actual": _num(item.get("actual")),
+                "estimate": _num(item.get("estimate")),
+                "surprise_pct": _num(item.get("surprisePercent")),
+            })
+        entries.sort(key=lambda item: item["period"], reverse=True)
+        return entries[:MAX_EARNINGS]
 
     def _pick_with_real_publishers(self, articles: list[Article], limit: int) -> list[Article]:
         """Spread across publishers using each article's real publisher (see app/news_links.py).

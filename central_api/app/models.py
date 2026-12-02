@@ -76,3 +76,32 @@ class NewsResponse(BaseModel):
     ticker: str
     articles: list[Article]
     last_updated: datetime
+
+
+class AnalystConsensus(BaseModel):
+    """Latest analyst buy/hold/sell consensus for one company."""
+    period: str
+    strong_buy: int
+    buy: int
+    hold: int
+    sell: int
+    strong_sell: int
+
+
+class EarningsQuarter(BaseModel):
+    """One quarter of EPS actual vs estimate earnings."""
+    period: str
+    quarter: int | None = None
+    year: int | None = None
+    actual: float | None = None
+    estimate: float | None = None
+    surprise_pct: float | None = None
+
+
+class CompanyInsightsResponse(BaseModel):
+    """Peer tickers, analyst consensus, and recent quarterly earnings."""
+    ticker: str
+    peers: list[str]
+    recommendations: AnalystConsensus | None = None
+    earnings: list[EarningsQuarter]
+    last_updated: datetime

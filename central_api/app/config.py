@@ -10,7 +10,12 @@ DATABASE_URL = os.getenv(
 )
 
 # Data older than this (seconds) is out of date and gets fetched fresh.
-TTL = {"overview": 900, "prices": 900, "news": 3600}  # 15 min, 15 min, 1 hour
+TTL = {
+    "overview": 900,
+    "prices": 900,
+    "news": 3600,
+    "insights": 86400,
+}  # 15 min, 15 min, 1 hour, 24 hours
 
 # Tell the scheduler about a ticker at most this often (seconds).
 NOTIFY_EVERY_SECONDS = 60

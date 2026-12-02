@@ -16,7 +16,7 @@ It never stops. Every minute it:
 2. For every other ticker, asks the scrapper for anything about to go out of date and stores it in the database.
    - overview and prices (1W, 1M, 1Y, 5Y): every 15 minutes
    - news (5 articles): every hour
-   - anything else the central API stored for the ticker (say news with 10 articles) is refreshed too
+   - anything else the central API stored for the ticker (such as news with 10 articles, or insights every 24 hours) is refreshed too
 
 A ticker whose overview the scrapper cannot find is dropped at once, with its data. If only prices or news are missing (say Yahoo has no prices for a stock) the ticker and its other data are kept. A failed refresh keeps the old data and is retried after 5 minutes. The watchlist is a table in the database, so a restart loses nothing.
 

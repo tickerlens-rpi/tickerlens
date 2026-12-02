@@ -55,3 +55,29 @@ class NewsResponse(BaseModel):
     ticker: str
     articles: list[Article]
     last_updated: datetime
+
+
+class AnalystConsensus(BaseModel):
+    period: str
+    strong_buy: int
+    buy: int
+    hold: int
+    sell: int
+    strong_sell: int
+
+
+class EarningsQuarter(BaseModel):
+    period: str
+    quarter: int | None = None
+    year: int | None = None
+    actual: float | None = None
+    estimate: float | None = None
+    surprise_pct: float | None = None
+
+
+class CompanyInsightsResponse(BaseModel):
+    ticker: str
+    peers: list[str]
+    recommendations: AnalystConsensus | None = None
+    earnings: list[EarningsQuarter]
+    last_updated: datetime

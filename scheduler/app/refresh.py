@@ -16,7 +16,7 @@ class Unavailable(Exception):
 
 
 def fetch(kind: str, ticker: str, param: str | None) -> dict:
-    """Ask the scraper for fresh data. `kind` is overview, prices or news."""
+    """Ask the scraper for fresh data. `kind` is overview, prices, news or insights."""
     query = {"prices": {"range": param}, "news": {"limit": param}}.get(kind, {})
     try:
         response = httpx.get(f"{config.SCRAPER_URL}/companies/{ticker}/{kind}", params=query, timeout=30)

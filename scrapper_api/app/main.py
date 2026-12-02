@@ -4,11 +4,11 @@ import os
 from datetime import datetime, timezone
 from typing import Callable, Literal, TypeVar
 from fastapi import Depends, FastAPI, HTTPException, Query
-from app.abstract_classes import MarketDataProvider, NewsProvider
+from app.abstract_classes import InsightsProvider, MarketDataProvider, NewsProvider
 from app.combined import CombinedProvider
 from app.errors import ProviderError, TickerNotFound
 from app.finnhub import FinnhubProvider
-from app.models import NewsResponse, Overview, PricesResponse
+from app.models import CompanyInsightsResponse, NewsResponse, Overview, PricesResponse
 from app.yahoo import YahooPriceProvider
 
 
@@ -51,6 +51,10 @@ def get_market_provider() -> MarketDataProvider:
 
 
 def get_news_provider() -> NewsProvider:
+    return _configured_provider()
+
+
+def get_insights_provider() -> InsightsProvider:
     return _configured_provider()
 
 
@@ -118,5 +122,21 @@ def news(
     return NewsResponse(
         ticker=t,
         articles=articles,
+        last_updated=datetime.now(timezone.utc),
+    )
+
+
+@app.get("/companies/{ticker}/insights", response_model=CompanyInsightsResponse)
+def insights(
+    ticker: str,
+    provider: InsightsProvider = Depends(get_insights_provider),
+):
+    t = normalize_ticker(ticker)
+    data = _guard(lambda: provider.get_insights(t))
+    return CompanyInsightsResponse(
+        ticker=t,
+        peers=data["peers"],
+        recommendations=data["recommendations"],
+        earnings=data["earnings"],
         last_updated=datetime.now(timezone.utc),
     )
