@@ -192,6 +192,35 @@ describe('AppRoutes', () => {
     expect(screen.getByRole('main')).toHaveFocus();
   });
 
+  it('redirects /research to the home page and highlights Research there', async () => {
+    renderAt('/research');
+    expect(
+      await screen.findByRole('heading', {
+        level: 1,
+        name: /stock research that explains itself/i,
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/');
+    const researchLink = screen.getByRole('link', {name: 'Research'});
+    expect(researchLink).toHaveAttribute('href', '/');
+    expect(researchLink).toHaveAttribute('aria-current', 'page');
+  });
+
+  it('does not mark Research active on Compare, Watchlist or Settings', async () => {
+    renderAt('/compare');
+    await screen.findByRole('heading', {
+      level: 1,
+      name: 'Compare companies side by side',
+    });
+    expect(screen.getByRole('link', {name: 'Compare'})).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+    expect(screen.getByRole('link', {name: 'Research'})).not.toHaveAttribute(
+      'aria-current',
+    );
+  });
+
   it('shows a not-found page for any other address', () => {
     renderAt('/no-such-page');
     expect(
