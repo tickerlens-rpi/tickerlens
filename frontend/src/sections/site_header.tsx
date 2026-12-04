@@ -14,7 +14,8 @@ interface NavItem {
 }
 
 const NAV_ITEMS: readonly NavItem[] = [
-  {to: '/research', label: 'Research', alsoActiveUnder: ['/company/']},
+  {to: '/', label: 'Research', alsoActiveUnder: ['/company/', '/research/']},
+  {to: '/compare', label: 'Compare'},
   {to: '/watchlist', label: 'Watchlist'},
   {to: '/settings', label: 'Settings'},
 ];
@@ -111,11 +112,15 @@ export function SiteHeader() {
 
 function isActive(item: NavItem, pathname: string): boolean {
   const prefixes = [item.to, ...(item.alsoActiveUnder ?? [])];
-  return prefixes.some(
-    prefix =>
+  return prefixes.some(prefix => {
+    if (prefix === '/') {
+      return pathname === '/';
+    }
+    return (
       pathname === prefix ||
-      pathname.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`),
-  );
+      pathname.startsWith(prefix.endsWith('/') ? prefix : `${prefix}/`)
+    );
+  });
 }
 
 function isEditableTarget(target: EventTarget | null): boolean {
