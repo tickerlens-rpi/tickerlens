@@ -14,6 +14,20 @@ class Overview(BaseModel):
     pe_ratio: float | None = None
     eps: float | None = None
     revenue_growth_pct: float | None = None
+    industry: str | None = None
+    logo: str | None = None
+    website: str | None = None
+    open_price: float | None = None
+    day_high: float | None = None
+    day_low: float | None = None
+    week_52_high: float | None = None
+    week_52_low: float | None = None
+    beta: float | None = None
+    dividend_yield_pct: float | None = None
+    gross_margin_pct: float | None = None
+    net_margin_pct: float | None = None
+    roe_pct: float | None = None
+    debt_to_equity: float | None = None
     last_updated: datetime
 
 
@@ -40,4 +54,30 @@ class Article(BaseModel):
 class NewsResponse(BaseModel):
     ticker: str
     articles: list[Article]
+    last_updated: datetime
+
+
+class AnalystConsensus(BaseModel):
+    period: str
+    strong_buy: int
+    buy: int
+    hold: int
+    sell: int
+    strong_sell: int
+
+
+class EarningsQuarter(BaseModel):
+    period: str
+    quarter: int | None = None
+    year: int | None = None
+    actual: float | None = None
+    estimate: float | None = None
+    surprise_pct: float | None = None
+
+
+class CompanyInsightsResponse(BaseModel):
+    ticker: str
+    peers: list[str]
+    recommendations: AnalystConsensus | None = None
+    earnings: list[EarningsQuarter]
     last_updated: datetime

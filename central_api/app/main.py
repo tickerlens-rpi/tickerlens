@@ -17,6 +17,7 @@ from app import clients, config, db
 from app.companies import CompanyDirectory, get_directory
 from app.models import (
     Company,
+    CompanyInsightsResponse,
     CompanySearchResults,
     NewsResponse,
     Overview,
@@ -135,3 +136,9 @@ def prices(
 def news(ticker: str, response: Response, limit: int = Query(5, ge=1, le=20)):
     """Returns recent news articles, newest first."""
     return _serve(response, "news", ticker, str(limit))
+
+
+@app.get("/companies/{ticker}/insights", response_model=CompanyInsightsResponse)
+def insights(ticker: str, response: Response):
+    """Returns peer tickers, analyst consensus, and recent quarterly earnings."""
+    return _serve(response, "insights", ticker)

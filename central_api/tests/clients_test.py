@@ -15,11 +15,13 @@ def test_fetch_builds_the_right_requests(monkeypatch):
     clients.fetch("overview", "AAPL", None)
     clients.fetch("prices", "AAPL", "1Y")
     clients.fetch("news", "AAPL", "7")
+    clients.fetch("insights", "AAPL", None)
     base = config.SCRAPER_URL
     assert seen == [
         (f"{base}/companies/AAPL/overview", {}),
         (f"{base}/companies/AAPL/prices", {"range": "1Y"}),
         (f"{base}/companies/AAPL/news", {"limit": "7"}),
+        (f"{base}/companies/AAPL/insights", {}),
     ]
 
 

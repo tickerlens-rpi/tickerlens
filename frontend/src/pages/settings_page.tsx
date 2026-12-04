@@ -73,7 +73,7 @@ export function SettingsPage() {
             key={generation}
             connection={connection}
             savedAction={
-              <Link className="button button--primary" to="/research">
+              <Link className="button button--primary" to="/">
                 Research a stock →
               </Link>
             }

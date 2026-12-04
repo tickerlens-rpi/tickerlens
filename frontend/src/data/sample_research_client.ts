@@ -5,12 +5,13 @@
  */
 
 import {rankCompanies} from '../lib/company_search';
-import {normalizeTicker} from '../lib/ticker';
 import {dayChange, pointsForRange, weekChange} from '../lib/price_history';
 import {generateSampleHistory} from '../lib/sample_prices';
+import {normalizeTicker} from '../lib/ticker';
 import type {
   ChartRange,
   Company,
+  CompanyInsights,
   NewsArticle,
   NewsSummary,
   Overview,
@@ -18,10 +19,12 @@ import type {
   ResearchClient,
 } from './research';
 import {SAMPLE_COMPANIES} from './sample/companies';
+import {SAMPLE_INSIGHTS} from './sample/insights';
 import {SAMPLE_NEWS} from './sample/news';
 import {
   SAMPLE_AS_OF,
   SAMPLE_AS_OF_DAY,
+  SAMPLE_BENCHMARKS,
   SAMPLE_HISTORY_START,
   SAMPLE_PROFILES,
 } from './sample/profiles';
@@ -29,7 +32,7 @@ import {
 /** Tickers that have sample news and summaries; the page notice lists them. */
 export const SAMPLE_NEWS_TICKERS: readonly string[] = Object.keys(SAMPLE_NEWS);
 
-/** Serves the sample companies, figures, histories, news and summaries. */
+/** Serves the sample companies, figures, histories, news, summaries and insights. */
 export class SampleResearchClient implements ResearchClient {
   readonly usesSampleData = true;
 
@@ -52,6 +55,16 @@ export class SampleResearchClient implements ResearchClient {
     if (!profile || history.length === 0) {
       return undefined;
     }
+    const yearCloses = pointsForRange(history, '1Y').map(point => point.close);
+    const prevClose = history[history.length - 2]?.close ?? profile.price;
+    const openPrice = roundToCents((prevClose + profile.price) / 2);
+    const dayLow = roundToCents(Math.min(openPrice, profile.price) * 0.992);
+    const dayHigh = roundToCents(Math.max(openPrice, profile.price) * 1.008);
+    const week52Low =
+      yearCloses.length > 0 ? Math.min(...yearCloses, profile.price) : dayLow;
+    const week52High =
+      yearCloses.length > 0 ? Math.max(...yearCloses, profile.price) : dayHigh;
+
     return {
       price: profile.price,
       dayChange: dayChange(history),
@@ -60,6 +73,19 @@ export class SampleResearchClient implements ResearchClient {
       eps: profile.eps,
       peRatio: profile.eps > 0 ? profile.price / profile.eps : undefined,
       revenueGrowth: profile.revenueGrowth,
+      industry: profile.industry,
+      website: profile.website,
+      openPrice,
+      dayHigh,
+      dayLow,
+      week52High,
+      week52Low,
+      beta: profile.beta,
+      dividendYield: profile.dividendYield,
+      grossMargin: profile.grossMargin,
+      netMargin: profile.netMargin,
+      roe: profile.roe,
+      debtToEquity: profile.debtToEquity,
       asOf: SAMPLE_AS_OF,
     };
   }
@@ -98,7 +124,27 @@ export class SampleResearchClient implements ResearchClient {
       }
       return {text: bullet.text, source};
     });
-    return {bullets, generatedAt: SAMPLE_AS_OF};
+    return {
+      bullets,
+      strengths: coverage.strengths ? [...coverage.strengths] : undefined,
+      concerns: coverage.concerns ? [...coverage.concerns] : undefined,
+      generatedAt: SAMPLE_AS_OF,
+    };
+  }
+
+  async getInsights(ticker: string): Promise<CompanyInsights | undefined> {
+    const insights = SAMPLE_INSIGHTS[normalizeTicker(ticker)];
+    if (!insights) {
+      return undefined;
+    }
+    return {
+      peers: [...insights.peers],
+      recommendations: insights.recommendations
+        ? {...insights.recommendations}
+        : undefined,
+      earnings: insights.earnings.map(quarter => ({...quarter})),
+      asOf: insights.asOf,
+    };
   }
 
   private historyFor(symbol: string): PricePoint[] {
@@ -106,18 +152,22 @@ export class SampleResearchClient implements ResearchClient {
     if (cached) {
       return cached;
     }
-    const profile = SAMPLE_PROFILES[symbol];
-    if (!profile) {
+    const source = SAMPLE_PROFILES[symbol] ?? SAMPLE_BENCHMARKS[symbol];
+    if (!source) {
       return [];
     }
-    const {startDate, ...walk} = profile.history;
+    const {startDate, ...walk} = source.history;
     const history = generateSampleHistory({
       ...walk,
       startDate: startDate ?? SAMPLE_HISTORY_START,
       endDate: SAMPLE_AS_OF_DAY,
-      endPrice: profile.price,
+      endPrice: source.price,
     });
     this.histories.set(symbol, history);
     return history;
   }
+}
+
+function roundToCents(value: number): number {
+  return Math.round(value * 100) / 100;
 }

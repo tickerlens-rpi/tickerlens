@@ -1,4 +1,4 @@
-import {useCallback, useId, useState} from 'react';
+import {useCallback, useEffect, useId, useState} from 'react';
 import type {KeyboardEvent, PointerEvent} from 'react';
 import {CHART_RANGES} from '../data/research';
 import type {ChartRange, PricePoint} from '../data/research';
@@ -17,10 +17,14 @@ import {
 import {useElementWidth} from '../lib/hooks';
 import {changeAcross, rangeStart} from '../lib/price_history';
 import {useAsync} from '../lib/use_async';
+import {simulateInvestment} from '../lib/volatility';
+import {ChartSkeleton} from './skeleton';
 
 interface PriceChartProps {
   ticker: string;
   companyName: string;
+  /** Reports the active range and its fractional return to parent workbench state. */
+  onPeriodChange?: (info: {range: ChartRange; change: number}) => void;
 }
 
 interface RangeHistory {
@@ -35,17 +39,34 @@ const RANGE_PHRASES: Record<ChartRange, string> = {
   '5Y': 'past five years',
 };
 
+const SIMULATOR_PRESETS = [100, 1000, 10_000] as const;
+const BENCHMARK_TICKER = 'SPY';
+
+const USD_NO_CENTS = new Intl.NumberFormat('en-US', {
+  style: 'currency',
+  currency: 'USD',
+  maximumFractionDigits: 0,
+});
+
 /**
- * The simplified price chart (requirement F4): one line, four ranges and no
- * technical indicators. Hovering or focusing the chart reads out the close
- * on any day, and every point is also available as a table.
+ * The simplified price chart (requirement F4): one clean line by default,
+ * four time ranges, dynamic up/down colouring, optional comparison against the
+ * S&P 500 (overall market), a "$1,000 invested" simulator, keyboard readout
+ * and an accessible price table.
  */
-export function PriceChart({ticker, companyName}: PriceChartProps) {
+export function PriceChart({
+  ticker,
+  companyName,
+  onPeriodChange,
+}: PriceChartProps) {
   const client = useResearchClient();
   const [range, setRange] = useState<ChartRange>('1M');
+  const [compareMarket, setCompareMarket] = useState(false);
+  const [investAmount, setInvestAmount] = useState<number>(1000);
   const [showTable, setShowTable] = useState(false);
   const titleId = useId();
   const tableId = useId();
+
   // Each result remembers its range, so the chart kept on screen while the
   // next range loads is still labelled correctly.
   const loadHistory = useCallback(
@@ -57,15 +78,45 @@ export function PriceChart({ticker, companyName}: PriceChartProps) {
   );
   const history = useAsync(loadHistory);
 
-  let shown: RangeHistory = {range, points: []};
-  if (history.status === 'ready') {
-    shown = history.value;
-  } else if (history.status === 'loading' && history.previous) {
-    shown = history.previous;
-  }
+  const loadBenchmark = useCallback(async (): Promise<PricePoint[]> => {
+    if (!compareMarket) {
+      return [];
+    }
+    try {
+      return await client.getPriceHistory(BENCHMARK_TICKER, range);
+    } catch {
+      return [];
+    }
+  }, [client, compareMarket, range]);
+  const benchmark = useAsync(loadBenchmark);
+
+  const shown: RangeHistory =
+    history.status === 'ready'
+      ? history.value
+      : history.status === 'loading' && history.previous
+        ? history.previous
+        : {range, points: []};
   const {points} = shown;
   const first = points[0];
   const last = points[points.length - 1];
+  const periodChange = changeAcross(points);
+
+  useEffect(() => {
+    if (onPeriodChange && points.length >= 2) {
+      onPeriodChange({range: shown.range, change: periodChange});
+    }
+  }, [onPeriodChange, periodChange, points.length, shown.range]);
+
+  const alignedBenchmark =
+    compareMarket && benchmark.status === 'ready'
+      ? alignBenchmarkSeries(points, benchmark.value)
+      : undefined;
+
+  const periodHigh =
+    points.length > 0 ? Math.max(...points.map(p => p.close)) : undefined;
+  const periodLow =
+    points.length > 0 ? Math.min(...points.map(p => p.close)) : undefined;
+
   const period =
     first && last && startsLate(first.date, last.date, shown.range)
       ? `since ${formatLongDate(first.date)}`
@@ -75,35 +126,103 @@ export function PriceChart({ticker, companyName}: PriceChartProps) {
       ? `${companyName} closing prices ${period}: ${formatPrice(first.close)} on ${formatLongDate(first.date)} to ${formatPrice(last.close)} on ${formatLongDate(last.date)}.`
       : '';
 
+  const trend = periodChange < 0 ? 'down' : 'up';
+  const simulation = simulateInvestment(points, investAmount);
+
+  const benchmarkReturn = alignedBenchmark
+    ? alignedBenchmark[alignedBenchmark.length - 1]
+    : undefined;
+
   return (
-    <section className="chart" aria-labelledby={titleId}>
+    <section className={`chart chart--${trend}`} aria-labelledby={titleId}>
       <div className="chart__head">
         <h2 className="research__heading" id={titleId}>
           Price
         </h2>
-        <div className="range" role="group" aria-label="Chart range">
-          {CHART_RANGES.map(option => (
+        <div className="chart__controls">
+          <div className="range" role="group" aria-label="Chart range">
+            {CHART_RANGES.map(option => (
+              <button
+                key={option}
+                type="button"
+                className="range__option"
+                aria-pressed={range === option}
+                onClick={() => setRange(option)}
+              >
+                {option}
+              </button>
+            ))}
+          </div>
+          {ticker !== BENCHMARK_TICKER && (
             <button
-              key={option}
               type="button"
-              className="range__option"
-              aria-pressed={range === option}
-              onClick={() => setRange(option)}
+              className="chart__compare-toggle"
+              aria-pressed={compareMarket}
+              onClick={() => setCompareMarket(current => !current)}
             >
-              {option}
+              Compare with overall market
             </button>
-          ))}
+          )}
         </div>
       </div>
+
       {first && last && (
-        <p className="chart__summary">
-          <strong>{formatChange(changeAcross(points))}</strong> {period}
-        </p>
+        <div className="chart__meta-row">
+          <p className="chart__summary">
+            <strong className={`chart__change chart__change--${trend}`}>
+              {formatChange(periodChange)}
+            </strong>{' '}
+            {period}
+          </p>
+          {periodLow !== undefined && periodHigh !== undefined && (
+            <p className="chart__extrema">
+              Low <span>{formatPrice(periodLow)}</span> · High{' '}
+              <span>{formatPrice(periodHigh)}</span>
+            </p>
+          )}
+        </div>
       )}
+
+      {compareMarket && (
+        <div className="chart__legend" aria-live="polite">
+          <div className="chart__legend-items">
+            <span className="chart__legend-item">
+              <span
+                className={`chart__swatch chart__swatch--${trend}`}
+                aria-hidden="true"
+              />
+              {companyName} ({formatChange(periodChange)})
+            </span>
+            {benchmarkReturn !== undefined ? (
+              <span className="chart__legend-item">
+                <span
+                  className="chart__swatch chart__swatch--benchmark"
+                  aria-hidden="true"
+                />
+                S&amp;P 500 overall market ({formatChange(benchmarkReturn)})
+              </span>
+            ) : (
+              <span className="chart__legend-note">
+                {benchmark.status === 'loading'
+                  ? 'Loading S&P 500 comparison…'
+                  : 'Overall market comparison unavailable for this range.'}
+              </span>
+            )}
+          </div>
+          <p className="chart__legend-explain">
+            Shows % change from the start of this period against the S&amp;P 500
+            (500 major U.S. companies).
+          </p>
+        </div>
+      )}
+
       <div
         className="chart__frame"
         data-loading={history.status === 'loading' || undefined}
       >
+        {history.status === 'loading' && points.length === 0 && (
+          <ChartSkeleton />
+        )}
         {history.status === 'error' && (
           <p className="research__empty">
             The price history could not be loaded. Reload the page to try again.
@@ -115,9 +234,53 @@ export function PriceChart({ticker, companyName}: PriceChartProps) {
           </p>
         )}
         {points.length >= 2 && (
-          <ChartPlot points={points} description={description} />
+          <ChartPlot
+            points={points}
+            benchmarkReturns={alignedBenchmark}
+            description={description}
+            companyName={companyName}
+          />
         )}
       </div>
+
+      {simulation && (
+        <div
+          className="chart__simulator"
+          aria-label="Simple investment example"
+        >
+          <div
+            className="chart__simulator-presets"
+            role="group"
+            aria-label="Starting amount"
+          >
+            {SIMULATOR_PRESETS.map(amount => (
+              <button
+                key={amount}
+                type="button"
+                className="chart__preset"
+                aria-pressed={investAmount === amount}
+                onClick={() => setInvestAmount(amount)}
+              >
+                {USD_NO_CENTS.format(amount)}
+              </button>
+            ))}
+          </div>
+          <p className="chart__simulator-text">
+            Putting{' '}
+            <strong>{USD_NO_CENTS.format(simulation.initialAmount)}</strong> in
+            at the start of this {shown.range} window would be worth{' '}
+            <strong>{formatPrice(simulation.finalValue)}</strong> (
+            <span
+              className={`chart__simulator-delta chart__simulator-delta--${simulation.profitLoss < 0 ? 'down' : 'up'}`}
+            >
+              {simulation.profitLoss >= 0 ? '+' : ''}
+              {formatPrice(simulation.profitLoss)}
+            </span>
+            ).
+          </p>
+        </div>
+      )}
+
       {points.length >= 2 && (
         <>
           <button
@@ -143,6 +306,35 @@ export function PriceChart({ticker, companyName}: PriceChartProps) {
   );
 }
 
+/**
+ * Aligns a benchmark series to `points` by date and returns fractional returns
+ * relative to the starting aligned point, or undefined when unavailable.
+ */
+function alignBenchmarkSeries(
+  points: readonly PricePoint[],
+  benchmark: readonly PricePoint[],
+): number[] | undefined {
+  if (points.length < 2 || benchmark.length < 2) {
+    return undefined;
+  }
+  let cursor = 0;
+  const alignedCloses: number[] = [];
+  for (const point of points) {
+    while (
+      cursor + 1 < benchmark.length &&
+      benchmark[cursor + 1].date <= point.date
+    ) {
+      cursor += 1;
+    }
+    alignedCloses.push(benchmark[cursor].close);
+  }
+  const base = alignedCloses[0];
+  if (!base || base <= 0) {
+    return undefined;
+  }
+  return alignedCloses.map(close => (close - base) / base);
+}
+
 /** True when a range starts well after where it should, as for a new listing. */
 function startsLate(firstDay: string, lastDay: string, range: ChartRange) {
   const expected = parseDay(rangeStart(lastDay, range));
@@ -157,13 +349,22 @@ const MIN_PLOT_WIDTH = 120;
 
 interface ChartPlotProps {
   points: readonly PricePoint[];
+  benchmarkReturns?: readonly number[];
   description: string;
+  companyName: string;
 }
 
-function ChartPlot({points, description}: ChartPlotProps) {
+function ChartPlot({
+  points,
+  benchmarkReturns,
+  description,
+  companyName,
+}: ChartPlotProps) {
   const [measureRef, width] = useElementWidth<HTMLDivElement>(FALLBACK_WIDTH);
   const [active, setActive] = useState<number>();
 
+  const comparing =
+    benchmarkReturns !== undefined && benchmarkReturns.length === points.length;
   const lastIndex = points.length - 1;
   const plotWidth = Math.max(
     width - MARGIN.left - MARGIN.right,
@@ -171,28 +372,53 @@ function ChartPlot({points, description}: ChartPlotProps) {
   );
   const height = MARGIN.top + PLOT_HEIGHT + MARGIN.bottom;
   const bottom = MARGIN.top + PLOT_HEIGHT;
-  const closes = points.map(point => point.close);
-  const axis = valueAxis(Math.min(...closes), Math.max(...closes));
+
+  const firstClose = points[0].close;
+  const seriesValues = comparing
+    ? points.map(point => ((point.close - firstClose) / firstClose) * 100)
+    : points.map(point => point.close);
+  const benchmarkValues = comparing
+    ? benchmarkReturns.map(value => value * 100)
+    : undefined;
+
+  const allValues = benchmarkValues
+    ? [...seriesValues, ...benchmarkValues]
+    : seriesValues;
+  const axis = valueAxis(Math.min(...allValues), Math.max(...allValues));
   const x = (index: number) => MARGIN.left + (index / lastIndex) * plotWidth;
   const y = (value: number) =>
     MARGIN.top + (1 - (value - axis.min) / (axis.max - axis.min)) * PLOT_HEIGHT;
 
-  const line = points
+  const line = seriesValues
     .map(
-      (point, index) =>
-        `${index === 0 ? 'M' : 'L'}${round(x(index))},${round(y(point.close))}`,
+      (value, index) =>
+        `${index === 0 ? 'M' : 'L'}${round(x(index))},${round(y(value))}`,
     )
     .join(' ');
   const area = `${line} L${round(x(lastIndex))},${bottom} L${round(x(0))},${bottom} Z`;
+  const benchmarkLine = benchmarkValues
+    ? benchmarkValues
+        .map(
+          (value, index) =>
+            `${index === 0 ? 'M' : 'L'}${round(x(index))},${round(y(value))}`,
+        )
+        .join(' ')
+    : undefined;
+
+  const baselineValue = comparing ? 0 : firstClose;
   const dateTicks = spreadIndexes(points.length, width < 520 ? 3 : 5);
   const spanDays = daysBetween(points[0].date, points[lastIndex].date);
-  const lastClose = closes[lastIndex];
+  const lastValue = seriesValues[lastIndex];
+  const lastClose = points[lastIndex].close;
+
   // A range with fewer points can arrive while a day is highlighted.
   const activeIndex =
     active === undefined ? undefined : Math.min(active, lastIndex);
   // The readout shows the newest close until the reader moves to another day.
   const shown = activeIndex ?? lastIndex;
   const shownPoint = points[shown];
+  const shownReturn = (shownPoint.close - firstClose) / firstClose;
+  const shownBenchmark = benchmarkReturns ? benchmarkReturns[shown] : undefined;
 
   function move(index: number) {
     setActive(Math.max(0, Math.min(lastIndex, index)));
@@ -231,6 +457,12 @@ function ChartPlot({points, description}: ChartPlotProps) {
         ? 'end'
         : 'middle';
 
+  const valueText = shownPoint
+    ? comparing && shownBenchmark !== undefined
+      ? `${formatWeekdayDate(shownPoint.date)}: ${companyName} ${formatChange(shownReturn)}, S&P 500 ${formatChange(shownBenchmark)}`
+      : `${formatWeekdayDate(shownPoint.date)}: ${formatPrice(shownPoint.close)}`
+    : undefined;
+
   return (
     <div ref={measureRef} className="chart__plot">
       <svg
@@ -257,10 +489,17 @@ function ChartPlot({points, description}: ChartPlotProps) {
               dy="0.32em"
               textAnchor="end"
             >
-              {formatAxisPrice(tick)}
+              {comparing ? formatAxisPercent(tick) : formatAxisPrice(tick)}
             </text>
           </g>
         ))}
+        <line
+          className="chart__baseline"
+          x1={MARGIN.left}
+          x2={MARGIN.left + plotWidth}
+          y1={round(y(baselineValue))}
+          y2={round(y(baselineValue))}
+        />
         {dateTicks.map(index => (
           <text
             key={index}
@@ -274,21 +513,24 @@ function ChartPlot({points, description}: ChartPlotProps) {
             {formatAxisDate(points[index].date, spanDays)}
           </text>
         ))}
-        <path className="chart__area" d={area} />
+        {!comparing && <path className="chart__area" d={area} />}
+        {benchmarkLine && (
+          <path className="chart__benchmark" d={benchmarkLine} />
+        )}
         <path className="chart__line" d={line} />
         <circle
           className="chart__dot"
           cx={x(lastIndex)}
-          cy={y(lastClose)}
+          cy={y(lastValue)}
           r={4}
         />
         <text
           className="chart__end-label"
           x={x(lastIndex) + 12}
-          y={y(lastClose)}
+          y={y(lastValue)}
           dy="0.32em"
         >
-          {formatPrice(lastClose)}
+          {comparing ? formatChange(lastValue / 100) : formatPrice(lastClose)}
         </text>
         {activeIndex !== undefined && (
           <g className="chart__crosshair">
@@ -298,18 +540,42 @@ function ChartPlot({points, description}: ChartPlotProps) {
               y1={MARGIN.top}
               y2={bottom}
             />
-            <circle cx={x(activeIndex)} cy={y(closes[activeIndex])} r={4} />
+            <circle
+              cx={x(activeIndex)}
+              cy={y(seriesValues[activeIndex])}
+              r={4}
+            />
+            {benchmarkValues && (
+              <circle
+                className="chart__crosshair-benchmark"
+                cx={x(activeIndex)}
+                cy={y(benchmarkValues[activeIndex])}
+                r={3.5}
+              />
+            )}
           </g>
         )}
       </svg>
       {activeIndex !== undefined && shownPoint && (
         <div
           className={`chart__tooltip chart__tooltip--${tooltipAlign}`}
-          style={{left: x(activeIndex), top: y(shownPoint.close)}}
+          style={{left: x(activeIndex), top: y(seriesValues[activeIndex])}}
           aria-hidden="true"
         >
-          <strong>{formatPrice(shownPoint.close)}</strong>
-          <span>{formatWeekdayDate(shownPoint.date)}</span>
+          {comparing && shownBenchmark !== undefined ? (
+            <>
+              <strong>
+                {formatChange(shownReturn)} ({formatPrice(shownPoint.close)})
+              </strong>
+              <span>S&amp;P 500: {formatChange(shownBenchmark)}</span>
+              <span>{formatWeekdayDate(shownPoint.date)}</span>
+            </>
+          ) : (
+            <>
+              <strong>{formatPrice(shownPoint.close)}</strong>
+              <span>{formatWeekdayDate(shownPoint.date)}</span>
+            </>
+          )}
         </div>
       )}
       <div
@@ -326,11 +592,7 @@ function ChartPlot({points, description}: ChartPlotProps) {
         aria-valuemin={0}
         aria-valuemax={lastIndex}
         aria-valuenow={shown}
-        aria-valuetext={
-          shownPoint
-            ? `${formatWeekdayDate(shownPoint.date)}: ${formatPrice(shownPoint.close)}`
-            : undefined
-        }
+        aria-valuetext={valueText}
         onPointerMove={handlePointer}
         onPointerDown={handlePointer}
         onPointerLeave={() => setActive(undefined)}
@@ -340,6 +602,16 @@ function ChartPlot({points, description}: ChartPlotProps) {
       />
     </div>
   );
+}
+
+function formatAxisPercent(percentValue: number): string {
+  const rounded = Number.isInteger(percentValue)
+    ? String(Math.abs(percentValue))
+    : Math.abs(percentValue).toFixed(1);
+  if (percentValue === 0) {
+    return '0%';
+  }
+  return `${percentValue > 0 ? '+' : '−'}${rounded}%`;
 }
 
 function PriceTable({

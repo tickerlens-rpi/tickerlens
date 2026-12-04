@@ -1,6 +1,6 @@
 import {render, screen} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {describe, expect, it} from 'vitest';
+import {describe, expect, it, vi} from 'vitest';
 import type {Company, Overview} from '../data/research';
 import {OverviewFigures} from './overview_figures';
 
@@ -76,6 +76,42 @@ describe('OverviewFigures', () => {
     expect(screen.getByRole('button', {name: 'Market cap'})).toHaveAttribute(
       'aria-expanded',
       'false',
+    );
+  });
+
+  it('reveals plain-language extra details on request and wires Ask AI', async () => {
+    const user = userEvent.setup();
+    const onAskAi = vi.fn();
+    render(
+      <OverviewFigures
+        company={APPLE}
+        overview={{
+          ...OVERVIEW,
+          netMargin: 0.248,
+          beta: 1.18,
+          debtToEquity: 1.52,
+        }}
+        onAskAi={onAskAi}
+      />,
+    );
+
+    // Collapsed by default: still only 7 primary definitions.
+    expect(screen.getAllByRole('definition')).toHaveLength(7);
+
+    await user.click(
+      screen.getByRole('button', {name: /More financial details/}),
+    );
+    const marginButton = screen.getByRole('button', {
+      name: 'Profit kept per $1 of sales',
+    });
+    await user.click(marginButton);
+    expect(screen.getByText(/keeps about 25¢ as profit/)).toBeVisible();
+
+    await user.click(
+      screen.getByRole('button', {name: /Ask AI to explain this/}),
+    );
+    expect(onAskAi).toHaveBeenCalledWith(
+      expect.stringContaining('profit kept per $1 of sales'),
     );
   });
 });

@@ -20,9 +20,9 @@ def fetch(kind: str, ticker: str, param: str | None) -> dict:
     """Asks the scraper for fresh data.
 
     Args:
-        kind: overview, prices or news.
+        kind: overview, prices, news or insights.
         ticker: A validated, normalized ticker.
-        param: The price range or news limit, or None for an overview.
+        param: The price range or news limit, or None for an overview or insights.
 
     Returns:
         The scraper's JSON answer.

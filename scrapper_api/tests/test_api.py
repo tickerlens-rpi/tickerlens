@@ -7,11 +7,11 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 from app import main as main_module
-from app.abstract_classes import MarketDataProvider, NewsProvider
+from app.abstract_classes import InsightsProvider, MarketDataProvider, NewsProvider
 from app.combined import CombinedProvider
 from app.errors import ProviderError, TickerNotFound
-from app.finnhub import FinnhubProvider, _exchange_name, _publisher_from_url
-from app.main import app, get_market_provider, get_news_provider, normalize_ticker
+from app.finnhub import FinnhubProvider, _exchange_name, _http_url, _publisher_from_url
+from app.main import app, get_insights_provider, get_market_provider, get_news_provider, normalize_ticker
 from app.models import Article, PricePoint
 from app.news_links import MAX_HOPS, LinkResolver
 from app.yahoo import YahooPriceProvider, _weekly
@@ -19,7 +19,7 @@ from app.yahoo import YahooPriceProvider, _weekly
 
 # ======================= helpers =======================
 
-class StubProvider(MarketDataProvider, NewsProvider):
+class StubProvider(MarketDataProvider, NewsProvider, InsightsProvider):
     """Fake provider for the API tests. Raises `error` from every method if given."""
 
     def __init__(self, error=None):
@@ -43,12 +43,37 @@ class StubProvider(MarketDataProvider, NewsProvider):
         return [Article(headline="h", publisher="Reuters", url="https://x.test/a",
                         published_at=datetime(2026, 9, 16, tzinfo=timezone.utc))]
 
+    def get_insights(self, ticker):
+        self._check(ticker)
+        return {
+            "peers": ["MSFT", "GOOGL"],
+            "recommendations": {
+                "period": "2026-10-01",
+                "strong_buy": 15,
+                "buy": 20,
+                "hold": 8,
+                "sell": 1,
+                "strong_sell": 0,
+            },
+            "earnings": [
+                {
+                    "period": "2026-09-30",
+                    "quarter": 3,
+                    "year": 2026,
+                    "actual": 1.85,
+                    "estimate": 1.77,
+                    "surprise_pct": 4.52,
+                }
+            ],
+        }
+
 
 @pytest.fixture
 def use_provider():
     def _use(provider):
         app.dependency_overrides[get_market_provider] = lambda: provider
         app.dependency_overrides[get_news_provider] = lambda: provider
+        app.dependency_overrides[get_insights_provider] = lambda: provider
         return TestClient(app)
     yield _use
     app.dependency_overrides.clear()
@@ -91,6 +116,19 @@ def test_news_endpoint(use_provider):
     assert r.status_code == 200 and r.json()["articles"][0]["publisher"] == "Reuters"
 
 
+def test_insights_endpoint_normalizes_ticker(use_provider):
+    provider = StubProvider()
+    r = use_provider(provider).get("/companies/$aapl/insights")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ticker"] == "AAPL"
+    assert body["peers"] == ["MSFT", "GOOGL"]
+    assert body["recommendations"]["strong_buy"] == 15
+    assert body["earnings"][0]["period"] == "2026-09-30"
+    assert "last_updated" in body
+    assert provider.seen == ["AAPL"]
+
+
 @pytest.mark.parametrize("url", [
     "/companies/AAPL/prices?range=9Y", "/companies/AAPL/prices?range=1w",
     "/companies/AAPL/news?limit=0", "/companies/AAPL/news?limit=21", "/companies/AAPL/news?limit=abc",
@@ -105,13 +143,13 @@ def test_news_limit_boundaries_are_accepted(use_provider, limit):
 
 
 @pytest.mark.parametrize(("error", "status"), [(TickerNotFound("ZZZZ"), 404), (ProviderError("down"), 502)])
-@pytest.mark.parametrize("path", ["overview", "prices", "news"])
+@pytest.mark.parametrize("path", ["overview", "prices", "news", "insights"])
 def test_provider_errors_map_to_http_status(use_provider, error, status, path):
     r = use_provider(StubProvider(error)).get(f"/companies/AAPL/{path}")
     assert r.status_code == status and "detail" in r.json()
 
 
-@pytest.mark.parametrize("path", ["overview", "prices", "news"])
+@pytest.mark.parametrize("path", ["overview", "prices", "news", "insights"])
 def test_missing_key_returns_503(monkeypatch, path):
     monkeypatch.setattr(main_module, "_provider", None)
     app.dependency_overrides.clear()
@@ -121,7 +159,13 @@ def test_missing_key_returns_503(monkeypatch, path):
 
 def test_openapi_lists_every_endpoint(use_provider):
     paths = use_provider(StubProvider()).get("/openapi.json").json()["paths"]
-    for p in ["/health", "/companies/{ticker}/overview", "/companies/{ticker}/prices", "/companies/{ticker}/news"]:
+    for p in [
+        "/health",
+        "/companies/{ticker}/overview",
+        "/companies/{ticker}/prices",
+        "/companies/{ticker}/news",
+        "/companies/{ticker}/insights",
+    ]:
         assert p in paths
 
 
@@ -138,7 +182,8 @@ def test_combined_provider_routes_to_the_right_source():
     combined.get_overview("AAPL")
     combined.get_prices("NKE", "1Y")
     combined.get_news("SBUX", 5)
-    assert fundamentals.seen == ["AAPL", "SBUX"] and prices.seen == ["NKE"]
+    combined.get_insights("MSFT")
+    assert fundamentals.seen == ["AAPL", "SBUX", "MSFT"] and prices.seen == ["NKE"]
 
 
 # ======================= Finnhub adapter =======================
@@ -199,8 +244,98 @@ def test_finnhub_metric_name_fallbacks(monkeypatch):
 def test_finnhub_missing_figures_become_none(monkeypatch):
     o = finnhub_with(monkeypatch, overview_router(profile={"name": "Loss Co"}, metrics={}, quote={"c": 10.0})).get_overview("LOSS")
     assert o["price"] == 10.0
-    assert all(o[k] is None for k in ("pe_ratio", "eps", "revenue_growth_pct", "market_cap", "exchange",
-                                      "change_1d_pct", "change_1w_pct"))
+    assert all(o[k] is None for k in (
+        "pe_ratio", "eps", "revenue_growth_pct", "market_cap", "exchange",
+        "change_1d_pct", "change_1w_pct", "industry", "logo", "website",
+        "open_price", "day_high", "day_low", "week_52_high", "week_52_low",
+        "beta", "dividend_yield_pct", "gross_margin_pct", "net_margin_pct",
+        "roe_pct", "debt_to_equity",
+    ))
+
+
+def test_finnhub_overview_extended_fields_use_no_extra_calls(monkeypatch):
+    paths = []
+    profile = {
+        **PROFILE,
+        "finnhubIndustry": "  Technology  ",
+        "logo": " https://static2.finnhub.io/file/logo/AAPL.png ",
+        "weburl": "https://www.apple.com/",
+    }
+    metrics = {"metric": {
+        **METRICS["metric"],
+        "52WeekHigh": 260.1,
+        "52WeekLow": 164.08,
+        "beta": 1.24,
+        "dividendYieldIndicatedAnnual": 0.44,
+        "grossMarginTTM": 46.21,
+        "netProfitMarginTTM": 24.3,
+        "roeTTM": 157.41,
+        "totalDebt/totalEquityQuarterly": 1.52,
+    }}
+    quote = {**QUOTE, "o": 230.1, "h": 233.25, "l": 229.5}
+
+    def responder(path, params):
+        paths.append(path)
+        return overview_router(profile=profile, metrics=metrics, quote=quote)(path, params)
+
+    o = finnhub_with(monkeypatch, responder).get_overview("AAPL")
+    assert paths == ["/stock/profile2", "/stock/metric", "/quote"]
+    assert o["industry"] == "Technology"
+    assert o["logo"] == "https://static2.finnhub.io/file/logo/AAPL.png"
+    assert o["website"] == "https://www.apple.com/"
+    assert (o["open_price"], o["day_high"], o["day_low"]) == (230.1, 233.25, 229.5)
+    assert (o["week_52_high"], o["week_52_low"], o["beta"]) == (260.1, 164.08, 1.24)
+    assert o["dividend_yield_pct"] == 0.44
+    assert (o["gross_margin_pct"], o["net_margin_pct"], o["roe_pct"]) == (46.21, 24.3, 157.41)
+    assert o["debt_to_equity"] == 1.52
+
+
+def test_finnhub_overview_extended_metric_fallbacks(monkeypatch):
+    metrics = {"metric": {
+        "currentDividendYieldTTM": 0.55,
+        "grossMarginAnnual": 44.1,
+        "netProfitMarginAnnual": 22.8,
+        "roeRfy": 140.5,
+        "totalDebt/totalEquityAnnual": 1.75,
+    }}
+    o = finnhub_with(monkeypatch, overview_router(metrics=metrics)).get_overview("AAPL")
+    assert o["dividend_yield_pct"] == 0.55
+    assert o["gross_margin_pct"] == 44.1
+    assert o["net_margin_pct"] == 22.8
+    assert o["roe_pct"] == 140.5
+    assert o["debt_to_equity"] == 1.75
+
+
+def test_finnhub_overview_rejects_bad_urls_blank_industry_and_nonpositive_quote_bounds(monkeypatch):
+    profile = {
+        **PROFILE,
+        "finnhubIndustry": "   ",
+        "logo": "javascript:alert(1)",
+        "weburl": "www.apple.com",
+    }
+    quote = {"c": 100.0, "o": 0, "h": -5.0, "l": 0.0}
+    o = finnhub_with(monkeypatch, overview_router(profile=profile, metrics={}, quote=quote)).get_overview("AAPL")
+    assert o["industry"] is None
+    assert o["logo"] is None and o["website"] is None
+    assert (o["open_price"], o["day_high"], o["day_low"]) == (None, None, None)
+
+
+@pytest.mark.parametrize(("raw", "expected"), [
+    ("https://www.apple.com/", "https://www.apple.com/"),
+    ("  http://example.com/logo.png  ", "http://example.com/logo.png"),
+    ("javascript:alert(1)", None),
+    ("ftp://example.com/logo.png", None),
+    ("www.apple.com", None),
+    ("https://", None),
+    ("https://[bad", None),
+    ("https://example.com/a b", None),
+    ("", None),
+    ("   ", None),
+    (None, None),
+    (123, None),
+])
+def test_http_url_validation(raw, expected):
+    assert _http_url(raw) == expected
 
 
 def test_finnhub_unknown_ticker_and_zero_price(monkeypatch):
@@ -490,6 +625,152 @@ def test_finnhub_sends_key_in_header_not_url(monkeypatch):
     FinnhubProvider("secret-key").get_news("AAPL", 5)
     assert seen["headers"] == {"X-Finnhub-Token": "secret-key"}
     assert "secret-key" not in seen["url"] and "token" not in seen["params"]
+
+
+PEERS = ["AAPL", "DELL", "HPQ", "SMCI", "WDC", "NTAP", "PSTG", "HPE"]
+RECOMMENDATIONS = [
+    {"period": "2026-08-01", "strongBuy": 10, "buy": 18, "hold": 9, "sell": 2, "strongSell": 1},
+    {"period": "2026-10-01", "strongBuy": 14, "buy": 21, "hold": 7, "sell": 1, "strongSell": 0},
+    {"period": "2026-09-01", "strongBuy": 12, "buy": 19, "hold": 8, "sell": 1, "strongSell": 0},
+]
+EARNINGS = [
+    {"period": "2026-03-31", "quarter": 1, "year": 2026, "actual": 1.53, "estimate": 1.50, "surprisePercent": 2.0},
+    {"period": "2026-09-30", "quarter": 3, "year": 2026, "actual": 1.85, "estimate": 1.77, "surprisePercent": 4.52},
+    {"period": "2025-12-31", "quarter": 4, "year": 2025, "actual": 2.18, "estimate": 2.10, "surprisePercent": 3.81},
+    {"period": "2026-06-30", "quarter": 2, "year": 2026, "actual": 1.40, "estimate": 1.35, "surprisePercent": 3.70},
+]
+
+
+def insights_router(peers=PEERS, recommendations=RECOMMENDATIONS, earnings=EARNINGS):
+    def responder(path, params):
+        target = {
+            "/stock/peers": peers,
+            "/stock/recommendation": recommendations,
+            "/stock/earnings": earnings,
+        }[path]
+        if isinstance(target, Exception):
+            raise target
+        return target
+    return responder
+
+
+def test_finnhub_insights_full_success_and_share_class_symbol(monkeypatch):
+    calls = []
+
+    def responder(path, params):
+        calls.append((path, dict(params)))
+        return insights_router()(path, params)
+
+    data = finnhub_with(monkeypatch, responder).get_insights("BRK-B")
+    assert calls == [
+        ("/stock/peers", {"symbol": "BRK.B"}),
+        ("/stock/recommendation", {"symbol": "BRK.B"}),
+        ("/stock/earnings", {"symbol": "BRK.B", "limit": 4}),
+    ]
+    assert data["peers"] == ["AAPL", "DELL", "HPQ", "SMCI", "WDC", "NTAP"]
+    assert data["recommendations"] == {
+        "period": "2026-10-01",
+        "strong_buy": 14,
+        "buy": 21,
+        "hold": 7,
+        "sell": 1,
+        "strong_sell": 0,
+    }
+    assert [e["period"] for e in data["earnings"]] == [
+        "2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31"
+    ]
+    assert data["earnings"][0] == {
+        "period": "2026-09-30",
+        "quarter": 3,
+        "year": 2026,
+        "actual": 1.85,
+        "estimate": 1.77,
+        "surprise_pct": 4.52,
+    }
+
+
+def test_finnhub_insights_peer_normalization_dedup_self_exclusion_and_cap(monkeypatch):
+    raw_peers = [
+        "BRK.B", " brk-b ", " msft ", "bf.b", "BF-B", "", "   ", None, 42,
+        "-BAD", "A B", "TOOLONGTICKER", "GOOGL", "AMZN", "META", "NVDA", "TSLA", "ORCL",
+    ]
+    data = finnhub_with(monkeypatch, insights_router(peers=raw_peers)).get_insights("BRK-B")
+    assert data["peers"] == ["MSFT", "BF-B", "GOOGL", "AMZN", "META", "NVDA"]
+
+
+def test_finnhub_insights_recommendations_empty_and_invalid(monkeypatch):
+    assert finnhub_with(monkeypatch, insights_router(recommendations=[])).get_insights("AAPL")["recommendations"] is None
+    bad_recs = [
+        "not a dict",
+        {"period": "not-a-date", "strongBuy": 1, "buy": 1, "hold": 1, "sell": 0, "strongSell": 0},
+        {"period": "2026-10-01", "strongBuy": 1, "buy": None, "hold": 1, "sell": 0, "strongSell": 0},
+        {"period": "2026-10-01", "strongBuy": -1, "buy": 2, "hold": 1, "sell": 0, "strongSell": 0},
+    ]
+    assert finnhub_with(monkeypatch, insights_router(recommendations=bad_recs)).get_insights("AAPL")["recommendations"] is None
+
+
+def test_finnhub_insights_earnings_nullable_negative_and_capped(monkeypatch):
+    raw_earnings = [
+        {"period": "2025-09-30", "quarter": 3, "year": 2025, "actual": 1.1, "estimate": 1.0, "surprisePercent": 10.0},
+        {"period": "2026-09-30", "actual": -0.42, "estimate": -0.35, "surprisePercent": -20.0},
+        {"period": "2026-06-30", "quarter": 2, "year": 2026, "actual": None, "estimate": 1.2, "surprisePercent": None},
+        {"period": "2026-03-31", "quarter": 1, "year": 2026, "actual": 1.0, "estimate": 1.0, "surprisePercent": 0.0},
+        {"period": "2025-12-31", "quarter": 4, "year": 2025, "actual": 1.5, "estimate": 1.4, "surprisePercent": 7.1},
+        {"period": "bad-date", "actual": 9.9},
+        "not a dict",
+    ]
+    earnings = finnhub_with(monkeypatch, insights_router(earnings=raw_earnings)).get_insights("AAPL")["earnings"]
+    assert [e["period"] for e in earnings] == ["2026-09-30", "2026-06-30", "2026-03-31", "2025-12-31"]
+    assert earnings[0] == {
+        "period": "2026-09-30",
+        "quarter": None,
+        "year": None,
+        "actual": -0.42,
+        "estimate": -0.35,
+        "surprise_pct": -20.0,
+    }
+    assert earnings[1]["actual"] is None and earnings[1]["surprise_pct"] is None
+
+
+@pytest.mark.parametrize("failing", [
+    {"/stock/peers"},
+    {"/stock/recommendation"},
+    {"/stock/earnings"},
+    {"/stock/peers", "/stock/recommendation"},
+    {"/stock/peers", "/stock/earnings"},
+    {"/stock/recommendation", "/stock/earnings"},
+])
+def test_finnhub_insights_partial_failures_return_remaining_sections(monkeypatch, failing):
+    def responder(path, params):
+        if path in failing:
+            raise httpx.ConnectError("upstream hiccup")
+        return insights_router()(path, params)
+
+    data = finnhub_with(monkeypatch, responder).get_insights("AAPL")
+    if "/stock/peers" in failing:
+        assert data["peers"] == []
+    else:
+        assert data["peers"] == ["DELL", "HPQ", "SMCI", "WDC", "NTAP", "PSTG"]
+    if "/stock/recommendation" in failing:
+        assert data["recommendations"] is None
+    else:
+        assert data["recommendations"]["period"] == "2026-10-01"
+    if "/stock/earnings" in failing:
+        assert data["earnings"] == []
+    else:
+        assert len(data["earnings"]) == 4
+
+
+def test_finnhub_insights_all_three_failures_raise_502(monkeypatch, use_provider):
+    def all_fail(path, params):
+        response = httpx.Response(429, request=httpx.Request("GET", "https://finnhub.io/x"))
+        raise httpx.HTTPStatusError("rate limit", request=response.request, response=response)
+
+    provider = finnhub_with(monkeypatch, all_fail)
+    with pytest.raises(ProviderError, match="429"):
+        provider.get_insights("AAPL")
+    r = use_provider(provider).get("/companies/AAPL/insights")
+    assert r.status_code == 502 and "detail" in r.json()
 
 
 # ======================= Yahoo price adapter =======================

@@ -23,3 +23,9 @@ class NewsProvider(ABC):
     @abstractmethod
     def get_news(self, ticker: str, limit: int) -> list[Article]:
         """Newest articles first, at most `limit`."""
+
+
+class InsightsProvider(ABC):
+    @abstractmethod
+    def get_insights(self, ticker: str) -> dict:
+        """Return peers, recommendations, and earnings for one company."""

@@ -8,6 +8,7 @@ import {
   SUMMARY_SYSTEM_PROMPT,
   buildSummaryRequest,
   parseSummary,
+  parseSummaryDetails,
   readCachedSummary,
   saveCachedSummary,
   summarizeNews,
@@ -97,6 +98,20 @@ describe('parseSummary', () => {
       AiError,
     );
     expect(() => parseSummary('{"summary": "x"}', ARTICLES)).toThrow(AiError);
+  });
+
+  it('extracts optional strengths and concerns alongside bullets', () => {
+    const details = parseSummaryDetails(
+      JSON.stringify({
+        bullets: [{text: 'Apple beat estimates.', source: 1}],
+        strengths: ['Strong cash flow', 'Growing services'],
+        concerns: ['EU fee pressure'],
+      }),
+      ARTICLES,
+    );
+    expect(details.bullets).toHaveLength(1);
+    expect(details.strengths).toEqual(['Strong cash flow', 'Growing services']);
+    expect(details.concerns).toEqual(['EU fee pressure']);
   });
 });
 

@@ -46,4 +46,27 @@ describe('QuoteHeader', () => {
     expect(screen.queryByText(/today/)).not.toBeInTheDocument();
     expect(screen.getByText(/this week/)).toBeInTheDocument();
   });
+
+  it('shows industry, website link and past year’s price range when available', () => {
+    render(
+      <QuoteHeader
+        company={NIKE}
+        overview={{
+          ...OVERVIEW,
+          industry: 'Footwear & Apparel',
+          website: 'https://www.nike.com',
+          week52Low: 65,
+          week52High: 85,
+        }}
+      />,
+    );
+    expect(screen.getByText('Footwear & Apparel')).toBeInTheDocument();
+    expect(screen.getByRole('link', {name: /Website/})).toHaveAttribute(
+      'href',
+      'https://www.nike.com',
+    );
+    expect(screen.getByText('Past year’s price range')).toBeInTheDocument();
+    expect(screen.getByText('$65.00')).toBeInTheDocument();
+    expect(screen.getByText('$85.00')).toBeInTheDocument();
+  });
 });

@@ -4,8 +4,9 @@ A small FastAPI service that fetches stock data from outside providers. It has n
 
 | Data | Source | Key needed |
 |---|---|---|
-| Overview (price, market cap, P/E, EPS, growth) | Finnhub | `FINNHUB_API_KEY` |
+| Overview (price, market cap, P/E, EPS, growth, profile & health metrics) | Finnhub | `FINNHUB_API_KEY` |
 | News | Finnhub | `FINNHUB_API_KEY` |
+| Insights (peers, analyst consensus, recent quarterly earnings) | Finnhub | `FINNHUB_API_KEY` |
 | Price history | Yahoo Finance (`yfinance`) | none |
 
 ## Endpoints
@@ -16,6 +17,7 @@ A small FastAPI service that fetches stock data from outside providers. It has n
 | `GET /companies/{ticker}/overview` | |
 | `GET /companies/{ticker}/prices?range=1W\|1M\|1Y\|5Y` | Default `1M`. Points: 5 daily, 21 daily, 52 weekly, 260 weekly. |
 | `GET /companies/{ticker}/news?limit=1..20` | Default `5`. Newest first, spread across at least two publishers when available. Publisher and link are the original outlet's (see below). |
+| `GET /companies/{ticker}/insights` | Up to 6 peers, latest analyst consensus, and up to 4 newest quarterly earnings. |
 
 Tickers are normalized, so `$aapl` becomes `AAPL` and `brk.b` becomes `BRK-B`.
 
@@ -86,4 +88,4 @@ python -m pytest tests/test_deployment.py -v -s       # real calls against the r
 
 ## Swapping a provider
 
-Each data source implements a small interface in `app/abstract_classes.py` (`OverviewProvider`, `PriceProvider`, `NewsProvider`). Write a new adapter and change `_build_provider()` in `app/main.py`.
+Each data source implements a small interface in `app/abstract_classes.py` (`OverviewProvider`, `PriceProvider`, `NewsProvider`, `InsightsProvider`). Write a new adapter and change `_build_provider()` in `app/main.py`.

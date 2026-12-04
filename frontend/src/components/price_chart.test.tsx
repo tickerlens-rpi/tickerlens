@@ -107,4 +107,27 @@ describe('PriceChart', () => {
       await screen.findByText(/price history could not be loaded/),
     ).toBeInTheDocument();
   });
+
+  it('compares against the overall market (S&P 500) on toggle and updates the simulator', async () => {
+    const user = userEvent.setup();
+    const {container} = renderChart();
+    await screen.findByRole('img', {name: /past month/});
+
+    expect(screen.getByText(/Putting/)).toHaveTextContent('$1,000');
+    await user.click(screen.getByRole('button', {name: '$10,000'}));
+    expect(screen.getByText(/Putting/)).toHaveTextContent('$10,000');
+
+    const toggle = screen.getByRole('button', {
+      name: 'Compare with overall market',
+    });
+    await user.click(toggle);
+
+    expect(toggle).toHaveAttribute('aria-pressed', 'true');
+    expect(
+      await screen.findByText(/S&P 500 overall market/),
+    ).toBeInTheDocument();
+    expect(
+      container.querySelectorAll('svg path.chart__benchmark'),
+    ).toHaveLength(1);
+  });
 });

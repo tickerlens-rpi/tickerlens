@@ -5,6 +5,7 @@ import {
   createResearchClient,
 } from './data/research_context';
 import {CompanyPage} from './pages/company_page';
+import {ComparePage} from './pages/compare_page';
 import {LandingPage} from './pages/landing_page';
 import {NotFoundPage} from './pages/not_found_page';
 import {ResearchPage} from './pages/research_page';
@@ -36,6 +37,7 @@ export function AppRoutes() {
         <Route path="/company/:ticker" element={<CompanyPage />} />
         <Route path="/research" element={<ResearchPage />} />
         <Route path="/research/:ticker" element={<ResearchPage />} />
+        <Route path="/compare" element={<ComparePage />} />
         <Route path="/watchlist" element={<WatchlistPage />} />
         <Route path="/settings" element={<SettingsPage />} />
         <Route path="*" element={<NotFoundPage />} />

@@ -122,4 +122,34 @@ describe('SampleResearchClient', () => {
     const points = await client.getPriceHistory('SPCX', '5Y');
     expect(points[0].date >= '2026-06-12').toBe(true);
   });
+
+  it.each(ALL_TICKERS)(
+    'provides extended overview metrics and insights for %s',
+    async ticker => {
+      const overview = await overviewOf(ticker);
+      expect(overview.industry).toBeTruthy();
+      expect(overview.week52Low).toBeLessThanOrEqual(overview.price);
+      expect(overview.week52High).toBeGreaterThanOrEqual(overview.price);
+      expect(Number.isFinite(overview.beta)).toBe(true);
+      expect(Number.isFinite(overview.grossMargin)).toBe(true);
+      expect(Number.isFinite(overview.netMargin)).toBe(true);
+      expect(Number.isFinite(overview.roe)).toBe(true);
+      expect(Number.isFinite(overview.debtToEquity)).toBe(true);
+
+      const insights = await client.getInsights(ticker);
+      expect(insights).toBeDefined();
+      expect(insights?.peers.length).toBeGreaterThan(0);
+      expect(insights?.recommendations).toBeDefined();
+      expect(insights?.earnings.length).toBeGreaterThanOrEqual(2);
+    },
+  );
+
+  it('serves SPY benchmark history without exposing SPY in company search', async () => {
+    expect(await client.searchCompanies('SPY')).toEqual([]);
+    expect(await client.getCompany('SPY')).toBeUndefined();
+    for (const range of CHART_RANGES) {
+      const points = await client.getPriceHistory('SPY', range);
+      expect(points.length).toBeGreaterThan(4);
+    }
+  });
 });

@@ -1,6 +1,7 @@
 import {screen, within} from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import {describe, expect, it, vi} from 'vitest';
-import type {Company} from '../data/research';
+import type {Company, NewsArticle} from '../data/research';
 import {SampleResearchClient} from '../data/sample_research_client';
 import {renderWithProviders} from '../test/render';
 import {NewsList} from './news_list';
@@ -60,5 +61,37 @@ describe('NewsList', () => {
     expect(
       await screen.findByText('No recent news about Microsoft yet.'),
     ).toBeInTheDocument();
+  });
+
+  it('shows summary snippets, expands beyond five articles and wires Ask AI', async () => {
+    const user = userEvent.setup();
+    const onAskAi = vi.fn();
+    const extraArticles: NewsArticle[] = Array.from({length: 7}, (_, i) => ({
+      id: `https://example.com/a-${i}`,
+      headline: `Story ${i + 1}`,
+      publisher: i % 2 === 0 ? 'Reuters' : 'CNBC',
+      publishedAt: `2026-10-1${i}`,
+      url: `https://example.com/a-${i}`,
+      summary: `Short summary for story ${i + 1}.`,
+    }));
+    const client = new SampleResearchClient();
+    vi.spyOn(client, 'getNews').mockResolvedValue(extraArticles);
+
+    renderWithProviders(<NewsList company={MICROSOFT} onAskAi={onAskAi} />, {
+      client,
+    });
+
+    const list = await screen.findByRole('list');
+    expect(within(list).getAllByRole('listitem')).toHaveLength(5);
+    expect(screen.getByText('Short summary for story 1.')).toBeVisible();
+
+    await user.click(
+      screen.getByRole('button', {name: 'Show 2 more articles'}),
+    );
+    expect(within(list).getAllByRole('listitem')).toHaveLength(7);
+
+    const askButtons = screen.getAllByRole('button', {name: 'Ask AI'});
+    await user.click(askButtons[0]);
+    expect(onAskAi).toHaveBeenCalledWith(expect.stringContaining('Story 1'));
   });
 });

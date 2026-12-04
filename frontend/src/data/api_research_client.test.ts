@@ -201,4 +201,108 @@ describe('ApiResearchClient', () => {
     await expect(client.getNewsSummary()).resolves.toBeUndefined();
     expect(fetchFunction).not.toHaveBeenCalled();
   });
+
+  it('parses extended overview fields and rejects unsafe logo/website URLs', async () => {
+    const {client} = clientWith(
+      jsonResponse({
+        price: 231.45,
+        last_updated: '2026-11-05T21:21:13Z',
+        industry: 'Consumer Electronics',
+        logo: 'https://cdn.example.com/aapl.png',
+        website: 'javascript:alert(1)',
+        open_price: 229.5,
+        day_high: 232.1,
+        day_low: 228.9,
+        week_52_high: 245.0,
+        week_52_low: 185.0,
+        beta: 1.18,
+        dividend_yield_pct: 0.44,
+        gross_margin_pct: 46.2,
+        net_margin_pct: 24.8,
+        roe_pct: 148.0,
+        debt_to_equity: 1.52,
+      }),
+    );
+
+    const overview = await client.getOverview('AAPL');
+    expect(overview).toMatchObject({
+      industry: 'Consumer Electronics',
+      logo: 'https://cdn.example.com/aapl.png',
+      website: undefined,
+      openPrice: 229.5,
+      dayHigh: 232.1,
+      dayLow: 228.9,
+      week52High: 245.0,
+      week52Low: 185.0,
+      beta: 1.18,
+      debtToEquity: 1.52,
+    });
+    expect(overview?.dividendYield).toBeCloseTo(0.0044, 6);
+    expect(overview?.grossMargin).toBeCloseTo(0.462, 6);
+    expect(overview?.netMargin).toBeCloseTo(0.248, 6);
+    expect(overview?.roe).toBeCloseTo(1.48, 6);
+  });
+
+  it('reads company insights and converts earnings surprise to a fraction', async () => {
+    const {client, fetchFunction} = clientWith(
+      jsonResponse({
+        ticker: 'AAPL',
+        peers: ['MSFT', 'AAPL', 'googl', 'MSFT'],
+        recommendations: {
+          period: '2026-10-01',
+          strong_buy: 18,
+          buy: 14,
+          hold: 10,
+          sell: 2,
+          strong_sell: 1,
+        },
+        earnings: [
+          {
+            period: '2026-09-30',
+            quarter: 4,
+            year: 2026,
+            actual: 1.64,
+            estimate: 1.6,
+            surprise_pct: 2.5,
+          },
+        ],
+        last_updated: '2026-10-20T20:00:00Z',
+      }),
+    );
+
+    const insights = await client.getInsights('AAPL');
+    expect(requestedPath(fetchFunction)).toBe('/companies/AAPL/insights');
+    expect(insights).toEqual({
+      peers: ['MSFT', 'GOOGL'],
+      recommendations: {
+        period: '2026-10-01',
+        strongBuy: 18,
+        buy: 14,
+        hold: 10,
+        sell: 2,
+        strongSell: 1,
+      },
+      earnings: [
+        {
+          period: '2026-09-30',
+          quarter: 4,
+          year: 2026,
+          actual: 1.64,
+          estimate: 1.6,
+          surprisePct: 0.025,
+        },
+      ],
+      asOf: '2026-10-20T20:00:00Z',
+    });
+  });
+
+  it('returns undefined when insights are missing or the endpoint fails', async () => {
+    const missing = clientWith(jsonResponse({detail: 'Not found'}, 404));
+    await expect(missing.client.getInsights('AAPL')).resolves.toBeUndefined();
+
+    const failing = new ApiResearchClient('http://localhost:8000', async () => {
+      throw new Error('network down');
+    });
+    await expect(failing.getInsights('AAPL')).resolves.toBeUndefined();
+  });
 });

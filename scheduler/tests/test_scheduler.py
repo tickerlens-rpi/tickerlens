@@ -168,6 +168,29 @@ def test_data_the_central_api_stored_on_demand_is_refreshed_too(world):
     assert ("news", "AAPL", "12") in world.fetches
 
 
+def test_stored_insights_refreshes_on_24h_interval_without_default_job(world):
+    assert ("insights", None) not in config.DEFAULT_JOBS
+    world.db_watch("AAPL")
+    refresh.run_once()
+    assert ("insights", "AAPL", None) not in world.cache
+
+    # Central API cached insights on demand
+    world.cache[("insights", "AAPL", None)] = ({"peers": ["MSFT"]}, world.now)
+    world.fetches.clear()
+
+    # Still fresh before the last minute of the 24h interval (86400 - 60 = 86340 s)
+    world.now += 86400 - 120
+    refresh.run_once()
+    assert ("insights", "AAPL", None) not in world.fetches
+
+    # Inside the last minute before 24h: now due for refresh
+    world.fetches.clear()
+    world.now += 70
+    refresh.run_once()
+    assert ("insights", "AAPL", None) in world.fetches
+    assert world.cache[("insights", "AAPL", None)][1] == world.now
+
+
 def test_a_failed_refresh_keeps_the_old_data_and_waits_before_retrying(world):
     world.db_watch("AAPL")
     refresh.run_once()
@@ -273,10 +296,15 @@ def test_the_loop_runs_again_and_again_even_after_a_crash(monkeypatch):
 def test_fetch_builds_the_right_requests(monkeypatch):
     seen = []
     monkeypatch.setattr(httpx, "get", lambda url, params=None, timeout=None: seen.append((url, params)) or httpx.Response(200, json={}))
-    refresh.fetch("overview", "AAPL", None); refresh.fetch("prices", "AAPL", "1Y"); refresh.fetch("news", "AAPL", "7")
+    refresh.fetch("overview", "AAPL", None); refresh.fetch("prices", "AAPL", "1Y")
+    refresh.fetch("news", "AAPL", "7"); refresh.fetch("insights", "AAPL", None)
     base = config.SCRAPER_URL
-    assert seen == [(f"{base}/companies/AAPL/overview", {}), (f"{base}/companies/AAPL/prices", {"range": "1Y"}),
-                    (f"{base}/companies/AAPL/news", {"limit": "7"})]
+    assert seen == [
+        (f"{base}/companies/AAPL/overview", {}),
+        (f"{base}/companies/AAPL/prices", {"range": "1Y"}),
+        (f"{base}/companies/AAPL/news", {"limit": "7"}),
+        (f"{base}/companies/AAPL/insights", {}),
+    ]
 
 
 @pytest.mark.parametrize(("response", "error"), [

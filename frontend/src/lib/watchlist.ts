@@ -3,7 +3,7 @@
  */
 
 import {STORAGE_PREFIX, readJson, writeJson} from './local_data';
-import {isValidTicker} from './ticker';
+import {isValidTicker, parseTickerInput} from './ticker';
 
 export interface WatchlistItem {
   ticker: string;
@@ -12,22 +12,41 @@ export interface WatchlistItem {
   addedAt: string;
 }
 
+/** Current schema version written to exported JSON backups. */
+export const WATCHLIST_BACKUP_VERSION = 1;
+
+/** Portable backup format produced by `exportWatchlistJson`. */
+export interface WatchlistBackup {
+  version: typeof WATCHLIST_BACKUP_VERSION;
+  exportedAt: string;
+  items: WatchlistItem[];
+}
+
+/** Summary of how a JSON backup merged into the browser's watchlist. */
+export interface WatchlistImportResult {
+  added: number;
+  updated: number;
+  total: number;
+}
+
 export const WATCHLIST_KEY = `${STORAGE_PREFIX}watchlist`;
 
 /** Longest note we keep, so one runaway paste cannot fill storage. */
 export const MAX_NOTE_LENGTH = 2000;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 function isWatchlistItem(value: unknown): value is WatchlistItem {
-  if (typeof value !== 'object' || value === null) {
+  if (!isRecord(value)) {
     return false;
   }
-  // Safe: `value` is a non-null object, and every field is checked below.
-  const record = value as Record<string, unknown>;
   return (
-    typeof record.ticker === 'string' &&
-    isValidTicker(record.ticker) &&
-    typeof record.note === 'string' &&
-    typeof record.addedAt === 'string'
+    typeof value.ticker === 'string' &&
+    isValidTicker(value.ticker) &&
+    typeof value.note === 'string' &&
+    typeof value.addedAt === 'string'
   );
 }
 
@@ -47,15 +66,17 @@ export function parseWatchlist(value: unknown): WatchlistItem[] {
   return items;
 }
 
+/** Reads the saved watchlist from browser storage. */
 export function readWatchlist(
   storage: Pick<Storage, 'getItem'> = localStorage,
 ): WatchlistItem[] {
   return parseWatchlist(readJson(WATCHLIST_KEY, storage));
 }
 
-function save(
+/** Replaces the saved watchlist in browser storage. */
+export function saveWatchlist(
   items: WatchlistItem[],
-  storage: Pick<Storage, 'setItem' | 'removeItem'>,
+  storage: Pick<Storage, 'setItem' | 'removeItem'> = localStorage,
 ): WatchlistItem[] {
   writeJson(WATCHLIST_KEY, items, storage);
   return items;
@@ -71,32 +92,178 @@ export function addToWatchlist(
   if (!isValidTicker(ticker) || items.some(item => item.ticker === ticker)) {
     return items;
   }
-  return save(
+  return saveWatchlist(
     [{ticker, note: '', addedAt: now.toISOString()}, ...items],
     storage,
   );
 }
 
+/** Removes `ticker` from the watchlist if present. */
 export function removeFromWatchlist(
   ticker: string,
   storage: Storage = localStorage,
 ): WatchlistItem[] {
-  return save(
+  return saveWatchlist(
     readWatchlist(storage).filter(item => item.ticker !== ticker),
     storage,
   );
 }
 
+/** Updates the personal note saved alongside `ticker`, clamping its length. */
 export function updateWatchlistNote(
   ticker: string,
   note: string,
   storage: Storage = localStorage,
 ): WatchlistItem[] {
   const trimmed = note.slice(0, MAX_NOTE_LENGTH);
-  return save(
+  return saveWatchlist(
     readWatchlist(storage).map(item =>
       item.ticker === ticker ? {...item, note: trimmed} : item,
     ),
     storage,
   );
+}
+
+/** Serializes the watchlist as a pretty-printed JSON backup string. */
+export function exportWatchlistJson(
+  items: readonly WatchlistItem[] = readWatchlist(),
+  now: Date = new Date(),
+): string {
+  const backup: WatchlistBackup = {
+    version: WATCHLIST_BACKUP_VERSION,
+    exportedAt: now.toISOString(),
+    items: items.map(item => ({
+      ticker: item.ticker,
+      note: item.note.slice(0, MAX_NOTE_LENGTH),
+      addedAt: item.addedAt,
+    })),
+  };
+  return JSON.stringify(backup, null, 2);
+}
+
+/**
+ * Parses a watchlist JSON backup, validates every ticker and note, and merges
+ * the imported entries into the current watchlist without removing existing
+ * items. Existing empty notes are filled when the backup includes a note.
+ *
+ * @throws Error when the JSON is malformed or does not match the backup shape.
+ */
+export function importWatchlistJson(
+  raw: string,
+  storage: Storage = localStorage,
+  now: Date = new Date(),
+): WatchlistImportResult {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(
+      'That file is not valid JSON. Choose a watchlist backup exported from TickerLens.',
+    );
+  }
+
+  if (!isRecord(parsed)) {
+    throw new Error(
+      'This file does not look like a TickerLens watchlist backup.',
+    );
+  }
+
+  if (
+    parsed.version !== undefined &&
+    parsed.version !== WATCHLIST_BACKUP_VERSION
+  ) {
+    throw new Error(
+      `Watchlist backup version ${String(parsed.version)} is not supported by this version of TickerLens.`,
+    );
+  }
+
+  if (!Array.isArray(parsed.items)) {
+    throw new Error(
+      'This backup file is missing its list of watched companies.',
+    );
+  }
+
+  const imported = parseImportedItems(parsed.items, now);
+  if (parsed.items.length > 0 && imported.length === 0) {
+    throw new Error(
+      'No valid stock tickers were found in that watchlist backup.',
+    );
+  }
+
+  const existing = readWatchlist(storage);
+  const byTicker = new Map<string, WatchlistItem>(
+    existing.map(item => [item.ticker, {...item}]),
+  );
+
+  let added = 0;
+  let updated = 0;
+  const newlyAdded: WatchlistItem[] = [];
+
+  for (const entry of imported) {
+    const current = byTicker.get(entry.ticker);
+    if (!current) {
+      byTicker.set(entry.ticker, entry);
+      newlyAdded.push(entry);
+      added++;
+      continue;
+    }
+    if (current.note.trim() === '' && entry.note.trim() !== '') {
+      current.note = entry.note;
+      updated++;
+    }
+  }
+
+  const merged = [
+    ...existing.map(item => byTicker.get(item.ticker) ?? item),
+    ...newlyAdded,
+  ];
+  saveWatchlist(merged, storage);
+
+  return {added, updated, total: merged.length};
+}
+
+function parseImportedItems(
+  entries: readonly unknown[],
+  now: Date,
+): WatchlistItem[] {
+  const byTicker = new Map<string, WatchlistItem>();
+  const ordered: WatchlistItem[] = [];
+  const fallbackIso = now.toISOString();
+
+  for (const entry of entries) {
+    if (!isRecord(entry) || typeof entry.ticker !== 'string') {
+      continue;
+    }
+    const parsedTicker = parseTickerInput(entry.ticker);
+    if (parsedTicker.error !== undefined) {
+      continue;
+    }
+    const note =
+      typeof entry.note === 'string'
+        ? entry.note.slice(0, MAX_NOTE_LENGTH)
+        : '';
+    const addedAt =
+      typeof entry.addedAt === 'string' &&
+      !Number.isNaN(Date.parse(entry.addedAt))
+        ? entry.addedAt
+        : fallbackIso;
+
+    const existing = byTicker.get(parsedTicker.ticker);
+    if (existing) {
+      if (existing.note.trim() === '' && note.trim() !== '') {
+        existing.note = note;
+      }
+      continue;
+    }
+
+    const item: WatchlistItem = {
+      ticker: parsedTicker.ticker,
+      note,
+      addedAt,
+    };
+    byTicker.set(item.ticker, item);
+    ordered.push(item);
+  }
+
+  return ordered;
 }

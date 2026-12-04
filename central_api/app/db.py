@@ -41,9 +41,9 @@ def get(kind: str, ticker: str, param: str | None) -> tuple[dict, float] | None:
     """Reads one stored item.
 
     Args:
-        kind: overview, prices or news.
+        kind: overview, prices, news or insights.
         ticker: A normalized ticker, such as AAPL.
-        param: The price range or news limit, or None for an overview.
+        param: The price range or news limit, or None for an overview or insights.
 
     Returns:
         (payload, fetched_at), or None if nothing is stored.

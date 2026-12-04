@@ -1,11 +1,15 @@
 import {describe, expect, it} from 'vitest';
 import {
   MAX_NOTE_LENGTH,
+  WATCHLIST_BACKUP_VERSION,
   WATCHLIST_KEY,
   addToWatchlist,
+  exportWatchlistJson,
+  importWatchlistJson,
   parseWatchlist,
   readWatchlist,
   removeFromWatchlist,
+  saveWatchlist,
   updateWatchlistNote,
 } from './watchlist';
 
@@ -39,5 +43,137 @@ describe('watchlist', () => {
     ).toEqual([good]);
     localStorage.setItem(WATCHLIST_KEY, '"nope"');
     expect(readWatchlist()).toEqual([]);
+  });
+});
+
+describe('watchlist JSON backup export and import', () => {
+  it('exports a clean pretty JSON payload from storage or provided items', () => {
+    const items = [
+      {
+        ticker: 'AAPL',
+        note: 'Long-term phone and services business.',
+        addedAt: '2026-10-01T12:00:00.000Z',
+      },
+      {
+        ticker: 'MSFT',
+        note: '',
+        addedAt: '2026-10-02T12:00:00.000Z',
+      },
+    ];
+    saveWatchlist(items);
+
+    const exported = exportWatchlistJson(
+      undefined,
+      new Date('2026-10-15T09:30:00Z'),
+    );
+    expect(exported).toContain('\n  "version": 1,');
+    expect(JSON.parse(exported)).toEqual({
+      version: WATCHLIST_BACKUP_VERSION,
+      exportedAt: '2026-10-15T09:30:00.000Z',
+      items,
+    });
+  });
+
+  it('round-trips export and import onto an empty watchlist', () => {
+    const original = [
+      {
+        ticker: 'NVDA',
+        note: 'Watching AI chip demand.',
+        addedAt: '2026-10-03T08:00:00.000Z',
+      },
+      {
+        ticker: 'NKE',
+        note: 'Waiting to see sales recover.',
+        addedAt: '2026-10-04T08:00:00.000Z',
+      },
+    ];
+    const json = exportWatchlistJson(original);
+
+    const result = importWatchlistJson(json);
+    expect(result).toEqual({added: 2, updated: 0, total: 2});
+    expect(readWatchlist()).toEqual(original);
+  });
+
+  it('merges imported items, preserves existing ones, and fills empty notes only', () => {
+    addToWatchlist('AAPL', localStorage, new Date('2026-10-01T00:00:00Z'));
+    updateWatchlistNote('AAPL', 'Keep my existing Apple note.');
+    addToWatchlist('MSFT', localStorage, new Date('2026-10-02T00:00:00Z'));
+    addToWatchlist('NKE', localStorage, new Date('2026-10-03T00:00:00Z'));
+
+    const backup = JSON.stringify({
+      version: 1,
+      exportedAt: '2026-10-10T00:00:00.000Z',
+      items: [
+        {ticker: 'aapl', note: 'Backup note should NOT overwrite.'},
+        {ticker: '$msft', note: 'Imported cloud note.'},
+        {
+          ticker: ' NVDA ',
+          note: 'y'.repeat(MAX_NOTE_LENGTH + 50),
+          addedAt: '2026-10-09T00:00:00.000Z',
+        },
+        {ticker: 'BAD TICKER!!', note: 'Ignored invalid symbol'},
+      ],
+    });
+
+    const result = importWatchlistJson(
+      backup,
+      localStorage,
+      new Date('2026-10-11T00:00:00Z'),
+    );
+
+    expect(result).toEqual({added: 1, updated: 1, total: 4});
+    const stored = readWatchlist();
+    expect(stored.map(item => item.ticker)).toEqual([
+      'NKE',
+      'MSFT',
+      'AAPL',
+      'NVDA',
+    ]);
+    expect(stored.find(i => i.ticker === 'AAPL')?.note).toBe(
+      'Keep my existing Apple note.',
+    );
+    expect(stored.find(i => i.ticker === 'MSFT')?.note).toBe(
+      'Imported cloud note.',
+    );
+    expect(stored.find(i => i.ticker === 'NVDA')?.note).toHaveLength(
+      MAX_NOTE_LENGTH,
+    );
+    expect(stored.find(i => i.ticker === 'NVDA')?.addedAt).toBe(
+      '2026-10-09T00:00:00.000Z',
+    );
+  });
+
+  it('handles empty backup lists cleanly without erasing existing tickers', () => {
+    addToWatchlist('AAPL');
+    const result = importWatchlistJson(
+      JSON.stringify({
+        version: 1,
+        exportedAt: '2026-10-10T00:00:00Z',
+        items: [],
+      }),
+    );
+    expect(result).toEqual({added: 0, updated: 0, total: 1});
+    expect(readWatchlist().map(item => item.ticker)).toEqual(['AAPL']);
+  });
+
+  it('rejects malformed JSON, wrong shapes, unsupported versions, and all-invalid items', () => {
+    expect(() => importWatchlistJson('{not valid json')).toThrow(
+      /not valid JSON/i,
+    );
+    expect(() => importWatchlistJson('[]')).toThrow(
+      /does not look like a TickerLens watchlist backup/i,
+    );
+    expect(() => importWatchlistJson('{}')).toThrow(/missing its list/i);
+    expect(() =>
+      importWatchlistJson(JSON.stringify({version: 99, items: []})),
+    ).toThrow(/not supported/i);
+    expect(() =>
+      importWatchlistJson(
+        JSON.stringify({
+          version: 1,
+          items: [{ticker: 'not a ticker'}, {ticker: 123}, null],
+        }),
+      ),
+    ).toThrow(/No valid stock tickers/i);
   });
 });

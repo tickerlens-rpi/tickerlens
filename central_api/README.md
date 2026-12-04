@@ -10,6 +10,7 @@ scrapper's market data endpoints with a database cache in front:
 | `GET /companies/{ticker}/overview` | 15 min |
 | `GET /companies/{ticker}/prices?range=1W\|1M\|1Y\|5Y` | 15 min |
 | `GET /companies/{ticker}/news?limit=1..20` | 1 hour |
+| `GET /companies/{ticker}/insights` | 24 hours |
 | `GET /health` | |
 
 Responses carry `X-Cache: HIT | MISS | STALE`. Errors: 404 unknown ticker, 422 bad ticker or parameter, 502 no data available.

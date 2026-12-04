@@ -1,6 +1,7 @@
 import {screen, within} from '@testing-library/react';
 import {describe, expect, it, vi} from 'vitest';
 import {SampleResearchClient} from '../data/sample_research_client';
+import {readRecentTickers} from '../lib/recent_tickers';
 import {renderWithProviders} from '../test/render';
 import {CompanyPage} from './company_page';
 
@@ -85,8 +86,8 @@ describe('CompanyPage', () => {
       }),
     ).toBeInTheDocument();
     expect(
-      screen.getAllByRole('combobox', {name: 'Search a company or ticker'}),
-    ).toHaveLength(2);
+      screen.getByRole('combobox', {name: 'Search a company or ticker'}),
+    ).toBeInTheDocument();
   });
 
   it('explains when the company cannot be loaded', async () => {
@@ -110,5 +111,27 @@ describe('CompanyPage', () => {
     expect(
       screen.getByRole('link', {name: 'Ask AI about NKE'}),
     ).toHaveAttribute('href', '/research/NKE');
+    expect(
+      screen.getByRole('button', {name: 'Export brief'}),
+    ).toBeInTheDocument();
+  });
+
+  it('records recently viewed tickers and renders insights + AI Copilot tabs', async () => {
+    renderCompany('/company/AAPL');
+    await screen.findByRole('heading', {level: 1, name: 'Apple Inc.'});
+
+    expect(readRecentTickers()).toEqual(['AAPL']);
+    expect(await screen.findByText('What analysts think')).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        level: 2,
+        name: 'How others view Apple',
+      }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('tab', {name: 'AI Brief'})).toHaveAttribute(
+      'aria-selected',
+      'true',
+    );
+    expect(screen.getByRole('tab', {name: 'Ask AI'})).toBeInTheDocument();
   });
 });

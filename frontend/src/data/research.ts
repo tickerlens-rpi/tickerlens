@@ -18,8 +18,9 @@ export interface Company {
 }
 
 /**
- * The seven key figures on the company overview (requirement F2). Only the
- * price is always there; any other figure can be missing for a company.
+ * Key figures and optional extended financial health & valuation metrics for a
+ * company (requirement F2 plus extended overview fields). Only the price is
+ * always there; any other figure can be missing for a company.
  */
 export interface Overview {
   /** Latest price in US dollars. */
@@ -36,6 +37,34 @@ export interface Overview {
   peRatio?: number;
   /** Year-over-year revenue growth, as a fraction. */
   revenueGrowth?: number;
+  /** Industry classification, e.g. "Consumer Electronics". */
+  industry?: string;
+  /** Company logo image URL (http or https only). */
+  logo?: string;
+  /** Official company website URL (http or https only). */
+  website?: string;
+  /** Opening price for the latest trading session, in US dollars. */
+  openPrice?: number;
+  /** Intraday high for the latest trading session, in US dollars. */
+  dayHigh?: number;
+  /** Intraday low for the latest trading session, in US dollars. */
+  dayLow?: number;
+  /** Highest closing/trading price over the past 52 weeks, in US dollars. */
+  week52High?: number;
+  /** Lowest closing/trading price over the past 52 weeks, in US dollars. */
+  week52Low?: number;
+  /** Volatility relative to the broader market (1.0 matches the market). */
+  beta?: number;
+  /** Annual dividend yield, as a fraction (0.015 is 1.5%). */
+  dividendYield?: number;
+  /** Gross profit margin, as a fraction. */
+  grossMargin?: number;
+  /** Net profit margin, as a fraction. */
+  netMargin?: number;
+  /** Return on equity, as a fraction. */
+  roe?: number;
+  /** Total debt divided by shareholders' equity. */
+  debtToEquity?: number;
   /** When these figures were last updated, as an ISO 8601 timestamp. */
   asOf: string;
 }
@@ -74,8 +103,42 @@ export interface SummaryBullet {
 /** AI summary of a company's recent news. */
 export interface NewsSummary {
   bullets: SummaryBullet[];
+  /** Optional concise strengths highlighted from recent coverage. */
+  strengths?: string[];
+  /** Optional concise concerns highlighted from recent coverage. */
+  concerns?: string[];
   /** When the summary was generated, as an ISO 8601 timestamp. */
   generatedAt: string;
+}
+
+/** Distribution of Wall Street analyst ratings for one reporting period. */
+export interface AnalystConsensus {
+  period: string;
+  strongBuy: number;
+  buy: number;
+  hold: number;
+  sell: number;
+  strongSell: number;
+}
+
+/** One quarter's reported vs estimated earnings per share. */
+export interface EarningsQuarter {
+  period: string;
+  quarter?: number;
+  year?: number;
+  actual?: number;
+  estimate?: number;
+  /** Earnings surprise as a fraction (0.025 is +2.5%). */
+  surprisePct?: number;
+}
+
+/** Peer tickers, analyst consensus and recent quarterly earnings. */
+export interface CompanyInsights {
+  peers: string[];
+  recommendations?: AnalystConsensus;
+  earnings: EarningsQuarter[];
+  /** When these insights were last updated, as an ISO 8601 timestamp. */
+  asOf: string;
 }
 
 /**
@@ -108,4 +171,10 @@ export interface ResearchClient {
    * yet, so the company page asks the reader's own AI instead.
    */
   getNewsSummary(ticker: string): Promise<NewsSummary | undefined>;
+
+  /**
+   * Optional peers, analyst consensus and quarterly earnings for a company.
+   * Returns undefined when the data service does not provide insights.
+   */
+  getInsights?(ticker: string): Promise<CompanyInsights | undefined>;
 }
