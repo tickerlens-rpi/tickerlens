@@ -5,6 +5,7 @@ import {
   WATCHLIST_KEY,
   addToWatchlist,
   exportWatchlistJson,
+  MAX_WATCHLIST_ITEMS,
   importWatchlistJson,
   parseWatchlist,
   readWatchlist,
@@ -175,5 +176,56 @@ describe('watchlist JSON backup export and import', () => {
         }),
       ),
     ).toThrow(/No valid stock tickers/i);
+  });
+});
+
+describe('watchlist limit', () => {
+  /** Twenty distinct valid tickers: AA, AB, ... AT. */
+  const FULL = Array.from(
+    {length: MAX_WATCHLIST_ITEMS},
+    (_, index) => `A${String.fromCharCode(65 + index)}`,
+  );
+
+  it('refuses a 21st company and leaves the list unchanged', () => {
+    for (const ticker of FULL) {
+      addToWatchlist(ticker);
+    }
+    expect(readWatchlist()).toHaveLength(20);
+
+    const items = addToWatchlist('MSFT');
+
+    expect(items).toHaveLength(20);
+    expect(items.some(item => item.ticker === 'MSFT')).toBe(false);
+    expect(readWatchlist()).toHaveLength(20);
+  });
+
+  it('refuses an import that would pass the limit, importing nothing', () => {
+    for (const ticker of FULL.slice(0, 19)) {
+      addToWatchlist(ticker);
+    }
+    const backup = JSON.stringify({
+      version: 1,
+      items: [
+        {ticker: 'MSFT', note: '', addedAt: '2026-01-01T00:00:00Z'},
+        {ticker: 'NKE', note: '', addedAt: '2026-01-01T00:00:00Z'},
+      ],
+    });
+
+    expect(() => importWatchlistJson(backup)).toThrow(/limit is 20/i);
+    expect(readWatchlist()).toHaveLength(19);
+  });
+
+  it('still fills notes from a backup when the list is full', () => {
+    for (const ticker of FULL) {
+      addToWatchlist(ticker);
+    }
+    const result = importWatchlistJson(
+      JSON.stringify({
+        version: 1,
+        items: [{ticker: 'AA', note: 'Watch earnings', addedAt: ''}],
+      }),
+    );
+
+    expect(result).toMatchObject({added: 0, updated: 1, total: 20});
   });
 });

@@ -34,6 +34,12 @@ export const WATCHLIST_KEY = `${STORAGE_PREFIX}watchlist`;
 /** Longest note we keep, so one runaway paste cannot fill storage. */
 export const MAX_NOTE_LENGTH = 2000;
 
+/** Most companies one watchlist can hold. */
+export const MAX_WATCHLIST_ITEMS = 20;
+
+/** Shown when an add is refused because the watchlist is full. */
+export const WATCHLIST_FULL_MESSAGE = `Your watchlist is full. The limit is ${MAX_WATCHLIST_ITEMS} companies. Remove one to add another.`;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -82,14 +88,22 @@ export function saveWatchlist(
   return items;
 }
 
-/** Adds `ticker` to the top of the list if it is not already there. */
+/**
+ * Adds `ticker` to the top of the list if it is not already there. Returns
+ * the list unchanged when it already holds `MAX_WATCHLIST_ITEMS` companies;
+ * callers tell the user by checking whether the ticker is in the result.
+ */
 export function addToWatchlist(
   ticker: string,
   storage: Storage = localStorage,
   now: Date = new Date(),
 ): WatchlistItem[] {
   const items = readWatchlist(storage);
-  if (!isValidTicker(ticker) || items.some(item => item.ticker === ticker)) {
+  if (
+    !isValidTicker(ticker) ||
+    items.some(item => item.ticker === ticker) ||
+    items.length >= MAX_WATCHLIST_ITEMS
+  ) {
     return items;
   }
   return saveWatchlist(
@@ -146,7 +160,8 @@ export function exportWatchlistJson(
  * the imported entries into the current watchlist without removing existing
  * items. Existing empty notes are filled when the backup includes a note.
  *
- * @throws Error when the JSON is malformed or does not match the backup shape.
+ * @throws Error when the JSON is malformed, does not match the backup shape,
+ *     or would take the watchlist past `MAX_WATCHLIST_ITEMS` companies.
  */
 export function importWatchlistJson(
   raw: string,
@@ -211,6 +226,12 @@ export function importWatchlistJson(
       current.note = entry.note;
       updated++;
     }
+  }
+
+  if (added > 0 && existing.length + added > MAX_WATCHLIST_ITEMS) {
+    throw new Error(
+      `That backup would put ${existing.length + added} companies on your watchlist. The limit is ${MAX_WATCHLIST_ITEMS}, so nothing was imported.`,
+    );
   }
 
   const merged = [

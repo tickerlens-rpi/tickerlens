@@ -20,6 +20,7 @@ import {sparklinePath, sparklinePoints} from '../lib/sparkline';
 import {useWatchlist} from '../lib/use_watchlist';
 import {
   MAX_NOTE_LENGTH,
+  WATCHLIST_FULL_MESSAGE,
   addToWatchlist,
   exportWatchlistJson,
   importWatchlistJson,
@@ -559,6 +560,7 @@ export function WatchlistPage() {
   const watchlist = useWatchlist();
   const sortId = useId();
   const [added, setAdded] = useState<string>();
+  const [addRefused, setAddRefused] = useState(false);
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent');
   const [selectedTickers, setSelectedTickers] = useState<string[]>([]);
   const [backupMessage, setBackupMessage] = useState<BackupMessage>();
@@ -618,8 +620,10 @@ export function WatchlistPage() {
   }, [watchlist]);
 
   function handleAddTicker(ticker: string) {
-    addToWatchlist(ticker);
-    setAdded(ticker);
+    const items = addToWatchlist(ticker);
+    const onList = items.some(item => item.ticker === ticker);
+    setAddRefused(!onList);
+    setAdded(onList ? ticker : undefined);
   }
 
   function handleToggleSelect(ticker: string) {
@@ -706,8 +710,18 @@ export function WatchlistPage() {
           buttonLabel="Add"
           onChoose={company => handleAddTicker(company.ticker)}
         />
-        <p className="watchlist__added" role="status" aria-live="polite">
-          {added ? `${added} is on your watchlist.` : ''}
+        <p
+          className={`watchlist__added${
+            addRefused ? ' watchlist__added--error' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          {addRefused
+            ? WATCHLIST_FULL_MESSAGE
+            : added
+              ? `${added} is on your watchlist.`
+              : ''}
         </p>
       </div>
 
