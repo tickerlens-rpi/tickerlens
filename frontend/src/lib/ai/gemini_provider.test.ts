@@ -253,6 +253,97 @@ describe('GEMINI_PROVIDER.streamChat model fallback', () => {
     vi.useRealTimers();
   });
 
+  it('moves on from a model that sends headers and then stalls', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        const id = /models\/([^:?]+):stream/.exec(url)?.[1] ?? '';
+        asked.push(id);
+        if (id !== 'gemini-flash-latest') {
+          return Promise.resolve(sse([textChunk('Late', 'STOP')]));
+        }
+        // Like a real fetch body, the stream fails when the request is stopped.
+        const stalled = new ReadableStream<Uint8Array>({
+          start(controller) {
+            init.signal?.addEventListener('abort', () =>
+              controller.error(new DOMException('Aborted', 'AbortError')),
+            );
+          },
+        });
+        return Promise.resolve(new Response(stalled, {status: 200}));
+      }),
+    );
+
+    const answer = ask();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(answer).resolves.toBe('complete');
+    expect(asked).toEqual(['gemini-flash-latest', 'gemini-3.1-flash-lite']);
+    vi.useRealTimers();
+  });
+
+  it('gives up as a network error when no model responds at all', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        asked.push(/models\/([^:?]+):stream/.exec(url)?.[1] ?? '');
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        });
+      }),
+    );
+
+    const failure = ask();
+    // Handled below; this stops the rejection counting as unhandled meanwhile.
+    failure.catch(() => {});
+    // One question waits 90 seconds at most, however many models are left.
+    await vi.advanceTimersByTimeAsync(90_000);
+
+    await expect(failure).rejects.toMatchObject({kind: 'network'});
+    expect(asked).toHaveLength(3);
+    vi.useRealTimers();
+  });
+
+  it('names the fallback model that wrote the answer', async () => {
+    stubByModel({
+      'gemini-3.1-flash-lite': () => sse([textChunk('Hello', 'STOP')]),
+    });
+    const onModel = vi.fn();
+
+    await GEMINI_PROVIDER.streamChat({
+      connection: CONNECTION,
+      system: '',
+      messages: [{role: 'user', content: 'Hi'}],
+      onText: () => {},
+      onModel,
+    });
+
+    expect(onModel).toHaveBeenCalledExactlyOnceWith('gemini-3.1-flash-lite');
+  });
+
+  it('does not name a model when the chosen one answers', async () => {
+    stubByModel({
+      'gemini-flash-latest': () => sse([textChunk('Hello', 'STOP')]),
+    });
+    const onModel = vi.fn();
+
+    await GEMINI_PROVIDER.streamChat({
+      connection: CONNECTION,
+      system: '',
+      messages: [{role: 'user', content: 'Hi'}],
+      onText: () => {},
+      onModel,
+    });
+
+    expect(onModel).not.toHaveBeenCalled();
+  });
+
   it('does not try other models for a bad key', async () => {
     const asked = stubByModel({
       'gemini-flash-latest': () =>

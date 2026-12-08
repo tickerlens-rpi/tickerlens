@@ -22,6 +22,12 @@ export interface ChatRequest {
   messages: ChatMessage[];
   /** Called with each new piece of text as it streams in. */
   onText: (text: string) => void;
+  /**
+   * Called before the first text when a model other than the connection's
+   * own is writing the answer, with that model's ID. Providers that never
+   * switch models never call it.
+   */
+  onModel?: (modelId: string) => void;
   signal?: AbortSignal;
 }
 
