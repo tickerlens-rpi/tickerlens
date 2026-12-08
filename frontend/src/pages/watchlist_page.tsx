@@ -20,14 +20,15 @@ import {sparklinePath, sparklinePoints} from '../lib/sparkline';
 import {useWatchlist} from '../lib/use_watchlist';
 import {
   MAX_NOTE_LENGTH,
-  WATCHLIST_FULL_MESSAGE,
+  addRefusal,
+  addRefusalMessage,
   addToWatchlist,
   exportWatchlistJson,
   importWatchlistJson,
   removeFromWatchlist,
   updateWatchlistNote,
 } from '../lib/watchlist';
-import type {WatchlistItem} from '../lib/watchlist';
+import type {WatchlistAddRefusal, WatchlistItem} from '../lib/watchlist';
 
 const DATE_FORMAT = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium'});
 
@@ -560,7 +561,7 @@ export function WatchlistPage() {
   const watchlist = useWatchlist();
   const sortId = useId();
   const [added, setAdded] = useState<string>();
-  const [addRefused, setAddRefused] = useState(false);
+  const [refusal, setRefusal] = useState<WatchlistAddRefusal>();
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent');
   const [selectedTickers, setSelectedTickers] = useState<string[]>([]);
   const [backupMessage, setBackupMessage] = useState<BackupMessage>();
@@ -619,11 +620,13 @@ export function WatchlistPage() {
     target?.focus();
   }, [watchlist]);
 
+  // Derived from the live list, so a "full" notice goes once a row is removed.
+  const refusalMessage = addRefusalMessage(refusal, watchlist);
+
   function handleAddTicker(ticker: string) {
-    const items = addToWatchlist(ticker);
-    const onList = items.some(item => item.ticker === ticker);
-    setAddRefused(!onList);
-    setAdded(onList ? ticker : undefined);
+    const refused = addRefusal(ticker, addToWatchlist(ticker));
+    setRefusal(refused);
+    setAdded(refused ? undefined : ticker);
   }
 
   function handleToggleSelect(ticker: string) {
@@ -712,13 +715,13 @@ export function WatchlistPage() {
         />
         <p
           className={`watchlist__added${
-            addRefused ? ' watchlist__added--error' : ''
+            refusalMessage ? ' watchlist__added--error' : ''
           }`}
           role="status"
           aria-live="polite"
         >
-          {addRefused
-            ? WATCHLIST_FULL_MESSAGE
+          {refusalMessage
+            ? refusalMessage
             : added
               ? `${added} is on your watchlist.`
               : ''}

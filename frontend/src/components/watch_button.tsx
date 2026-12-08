@@ -1,24 +1,26 @@
 import {useState} from 'react';
 import {useWatchlist} from '../lib/use_watchlist';
 import {
-  WATCHLIST_FULL_MESSAGE,
+  addRefusal,
+  addRefusalMessage,
   addToWatchlist,
   removeFromWatchlist,
 } from '../lib/watchlist';
+import type {WatchlistAddRefusal} from '../lib/watchlist';
 
 /** Toggles a ticker on the locally stored watchlist. */
 export function WatchButton({ticker}: {ticker: string}) {
-  const watching = useWatchlist().some(item => item.ticker === ticker);
-  const [refused, setRefused] = useState(false);
+  const watchlist = useWatchlist();
+  const watching = watchlist.some(item => item.ticker === ticker);
+  const [refusal, setRefusal] = useState<WatchlistAddRefusal>();
 
   function handleClick() {
     if (watching) {
       removeFromWatchlist(ticker);
-      setRefused(false);
+      setRefusal(undefined);
       return;
     }
-    const items = addToWatchlist(ticker);
-    setRefused(!items.some(item => item.ticker === ticker));
+    setRefusal(addRefusal(ticker, addToWatchlist(ticker)));
   }
 
   return (
@@ -33,7 +35,7 @@ export function WatchButton({ticker}: {ticker: string}) {
         {watching ? 'On your watchlist' : 'Add to watchlist'}
       </button>
       <span className="watch-button__limit" role="status" aria-live="polite">
-        {refused && !watching ? WATCHLIST_FULL_MESSAGE : ''}
+        {watching ? '' : addRefusalMessage(refusal, watchlist)}
       </span>
     </>
   );

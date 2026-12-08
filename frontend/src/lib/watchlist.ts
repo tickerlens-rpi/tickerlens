@@ -40,6 +40,13 @@ export const MAX_WATCHLIST_ITEMS = 20;
 /** Shown when an add is refused because the watchlist is full. */
 export const WATCHLIST_FULL_MESSAGE = `Your watchlist is full. The limit is ${MAX_WATCHLIST_ITEMS} companies. Remove one to add another.`;
 
+/** Shown when the browser would not store a changed watchlist. */
+export const WATCHLIST_NOT_SAVED_MESSAGE =
+  'Your watchlist could not be saved. This browser may be blocking storage or be out of space.';
+
+/** Why an add left the ticker off the list. */
+export type WatchlistAddRefusal = 'full' | 'not-saved';
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
@@ -90,8 +97,9 @@ export function saveWatchlist(
 
 /**
  * Adds `ticker` to the top of the list if it is not already there. Returns
- * the list unchanged when it already holds `MAX_WATCHLIST_ITEMS` companies;
- * callers tell the user by checking whether the ticker is in the result.
+ * the list unchanged when it already holds `MAX_WATCHLIST_ITEMS` companies,
+ * or when the browser refuses to store the longer list; `addRefusal` tells
+ * the two apart.
  */
 export function addToWatchlist(
   ticker: string,
@@ -106,10 +114,40 @@ export function addToWatchlist(
   ) {
     return items;
   }
-  return saveWatchlist(
-    [{ticker, note: '', addedAt: now.toISOString()}, ...items],
-    storage,
-  );
+  const next = [{ticker, note: '', addedAt: now.toISOString()}, ...items];
+  return writeJson(WATCHLIST_KEY, next, storage) ? next : items;
+}
+
+/**
+ * Why `ticker` is missing from `items`, the list `addToWatchlist` returned.
+ * Returns `undefined` when the add worked.
+ */
+export function addRefusal(
+  ticker: string,
+  items: readonly WatchlistItem[],
+): WatchlistAddRefusal | undefined {
+  if (items.some(item => item.ticker === ticker)) {
+    return undefined;
+  }
+  return items.length >= MAX_WATCHLIST_ITEMS ? 'full' : 'not-saved';
+}
+
+/**
+ * What to tell the user about a refused add, given the watchlist as it is
+ * now. A "full" refusal stops applying once a company has been removed.
+ */
+export function addRefusalMessage(
+  refusal: WatchlistAddRefusal | undefined,
+  items: readonly WatchlistItem[],
+): string {
+  switch (refusal) {
+    case 'full':
+      return items.length >= MAX_WATCHLIST_ITEMS ? WATCHLIST_FULL_MESSAGE : '';
+    case 'not-saved':
+      return WATCHLIST_NOT_SAVED_MESSAGE;
+    default:
+      return '';
+  }
 }
 
 /** Removes `ticker` from the watchlist if present. */
@@ -160,8 +198,12 @@ export function exportWatchlistJson(
  * the imported entries into the current watchlist without removing existing
  * items. Existing empty notes are filled when the backup includes a note.
  *
+ * A backup may not grow a list past `MAX_WATCHLIST_ITEMS`. The exception is
+ * restoring into an empty watchlist: lists made before the limit existed can
+ * hold more, and their backups must stay restorable on another browser.
+ *
  * @throws Error when the JSON is malformed, does not match the backup shape,
- *     or would take the watchlist past `MAX_WATCHLIST_ITEMS` companies.
+ *     would take a non-empty watchlist past the limit, or cannot be stored.
  */
 export function importWatchlistJson(
   raw: string,
@@ -228,7 +270,12 @@ export function importWatchlistJson(
     }
   }
 
-  if (added > 0 && existing.length + added > MAX_WATCHLIST_ITEMS) {
+  const restoring = existing.length === 0;
+  if (
+    !restoring &&
+    added > 0 &&
+    existing.length + added > MAX_WATCHLIST_ITEMS
+  ) {
     throw new Error(
       `That backup would put ${existing.length + added} companies on your watchlist. The limit is ${MAX_WATCHLIST_ITEMS}, so nothing was imported.`,
     );
@@ -238,7 +285,9 @@ export function importWatchlistJson(
     ...existing.map(item => byTicker.get(item.ticker) ?? item),
     ...newlyAdded,
   ];
-  saveWatchlist(merged, storage);
+  if (!writeJson(WATCHLIST_KEY, merged, storage)) {
+    throw new Error(`${WATCHLIST_NOT_SAVED_MESSAGE} Nothing was imported.`);
+  }
 
   return {added, updated, total: merged.length};
 }

@@ -2,7 +2,11 @@ import {describe, expect, it} from 'vitest';
 import {
   MAX_NOTE_LENGTH,
   WATCHLIST_BACKUP_VERSION,
+  WATCHLIST_FULL_MESSAGE,
   WATCHLIST_KEY,
+  WATCHLIST_NOT_SAVED_MESSAGE,
+  addRefusal,
+  addRefusalMessage,
   addToWatchlist,
   exportWatchlistJson,
   MAX_WATCHLIST_ITEMS,
@@ -227,5 +231,68 @@ describe('watchlist limit', () => {
     );
 
     expect(result).toMatchObject({added: 0, updated: 1, total: 20});
+  });
+
+  it('restores a backup of an older, longer list into an empty watchlist', () => {
+    const legacy = [...FULL, 'MSFT', 'NKE'];
+    const backup = JSON.stringify({
+      version: 1,
+      items: legacy.map(ticker => ({ticker, note: '', addedAt: ''})),
+    });
+
+    expect(importWatchlistJson(backup)).toMatchObject({added: 22, total: 22});
+    expect(readWatchlist()).toHaveLength(22);
+    // The restored list is over the limit, so it still cannot grow.
+    expect(addRefusal('KO', addToWatchlist('KO'))).toBe('full');
+  });
+
+  it('does not report an add the browser refused to store', () => {
+    const blocked = {
+      ...localStorage,
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+
+    const items = addToWatchlist('MSFT', blocked);
+
+    expect(items).toEqual([]);
+    expect(addRefusal('MSFT', items)).toBe('not-saved');
+    expect(addRefusalMessage('not-saved', items)).toBe(
+      WATCHLIST_NOT_SAVED_MESSAGE,
+    );
+  });
+
+  it('refuses an import the browser would not store', () => {
+    const blocked = {
+      ...localStorage,
+      getItem: () => null,
+      setItem: () => {
+        throw new Error('QuotaExceededError');
+      },
+    } as unknown as Storage;
+
+    expect(() =>
+      importWatchlistJson(
+        JSON.stringify({version: 1, items: [{ticker: 'MSFT'}]}),
+        blocked,
+      ),
+    ).toThrow(/could not be saved/i);
+  });
+
+  it('drops the full notice once the list has room again', () => {
+    for (const ticker of FULL) {
+      addToWatchlist(ticker);
+    }
+    const refusal = addRefusal('MSFT', addToWatchlist('MSFT'));
+    expect(refusal).toBe('full');
+    expect(addRefusalMessage(refusal, readWatchlist())).toBe(
+      WATCHLIST_FULL_MESSAGE,
+    );
+
+    const afterRemoval = removeFromWatchlist('AA');
+
+    expect(addRefusalMessage(refusal, afterRemoval)).toBe('');
   });
 });
