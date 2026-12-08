@@ -2,7 +2,11 @@ import {afterEach, describe, expect, it, vi} from 'vitest';
 import {AiError} from './chat';
 import type {ApiKeyConnection} from './connection';
 import {modelDisplayName} from './connection';
-import {GEMINI_API_BASE, GEMINI_PROVIDER} from './gemini_provider';
+import {
+  FREE_TIER_MODELS,
+  GEMINI_API_BASE,
+  GEMINI_PROVIDER,
+} from './gemini_provider';
 
 const CONNECTION: ApiKeyConnection = {
   provider: 'gemini',
@@ -122,6 +126,12 @@ describe('GEMINI_PROVIDER.streamChat', () => {
     ],
     [429, 'RESOURCE_EXHAUSTED', 'Too many requests', 'rate-limit'],
     [500, 'INTERNAL', 'Oops', 'other'],
+    [
+      503,
+      'UNAVAILABLE',
+      'This model is currently experiencing high demand.',
+      'busy',
+    ],
   ])(
     'classifies a %i %s as an error the UI explains',
     async (code, status, message, kind) => {
@@ -148,6 +158,111 @@ describe('GEMINI_PROVIDER.streamChat', () => {
     );
 
     await expect(ask()).rejects.toMatchObject({kind: 'network'});
+  });
+});
+
+describe('GEMINI_PROVIDER.streamChat model fallback', () => {
+  function busy(): Response {
+    return new Response(
+      JSON.stringify({
+        error: {
+          code: 503,
+          message: 'This model is currently experiencing high demand.',
+          status: 'UNAVAILABLE',
+        },
+      }),
+      {status: 503},
+    );
+  }
+
+  /** Answers each request by the model in its URL; busy unless listed. */
+  function stubByModel(answers: Record<string, () => Response>) {
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        const id = /models\/([^:?]+):stream/.exec(url)?.[1] ?? '';
+        asked.push(id);
+        return Promise.resolve((answers[id] ?? busy)());
+      }),
+    );
+    return asked;
+  }
+
+  it('answers with the next free-tier model when the chosen one is busy', async () => {
+    const asked = stubByModel({
+      'gemini-3.5-flash-lite': () => sse([textChunk('Hello', 'STOP')]),
+    });
+    const pieces: string[] = [];
+
+    await expect(ask(text => pieces.push(text))).resolves.toBe('complete');
+    expect(pieces).toEqual(['Hello']);
+    expect(asked).toEqual([
+      'gemini-flash-latest',
+      'gemini-3.1-flash-lite',
+      'gemini-3.5-flash-lite',
+    ]);
+  });
+
+  it('tries every free-tier model, then reports the chosen model’s error', async () => {
+    const asked = stubByModel({});
+
+    await expect(ask()).rejects.toMatchObject({kind: 'busy'});
+    expect(asked).toEqual(['gemini-flash-latest', ...FREE_TIER_MODELS]);
+  });
+
+  it('does not ask the chosen model twice', async () => {
+    const asked = stubByModel({});
+
+    await expect(
+      GEMINI_PROVIDER.streamChat({
+        connection: {...CONNECTION, model: 'gemini-3.5-flash'},
+        system: '',
+        messages: [{role: 'user', content: 'Hi'}],
+        onText: () => {},
+      }),
+    ).rejects.toMatchObject({kind: 'busy'});
+    expect(asked.filter(id => id === 'gemini-3.5-flash')).toHaveLength(1);
+    expect(asked).toHaveLength(FREE_TIER_MODELS.length);
+  });
+
+  it('moves on from a model that never starts answering', async () => {
+    vi.useFakeTimers();
+    const asked: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init: RequestInit) => {
+        const id = /models\/([^:?]+):stream/.exec(url)?.[1] ?? '';
+        asked.push(id);
+        if (id !== 'gemini-flash-latest') {
+          return Promise.resolve(sse([textChunk('Late', 'STOP')]));
+        }
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () =>
+            reject(new DOMException('Aborted', 'AbortError')),
+          );
+        });
+      }),
+    );
+
+    const answer = ask();
+    await vi.advanceTimersByTimeAsync(60_000);
+
+    await expect(answer).resolves.toBe('complete');
+    expect(asked).toEqual(['gemini-flash-latest', 'gemini-3.1-flash-lite']);
+    vi.useRealTimers();
+  });
+
+  it('does not try other models for a bad key', async () => {
+    const asked = stubByModel({
+      'gemini-flash-latest': () =>
+        new Response(JSON.stringify({error: {code: 401, message: 'Bad key'}}), {
+          status: 401,
+        }),
+    });
+
+    await expect(ask()).rejects.toMatchObject({kind: 'auth'});
+    expect(asked).toEqual(['gemini-flash-latest']);
   });
 });
 

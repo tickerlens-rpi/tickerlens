@@ -39,6 +39,7 @@ export type AiErrorKind =
   | 'permission'
   | 'quota'
   | 'rate-limit'
+  | 'busy'
   | 'model'
   | 'network'
   | 'aborted'
@@ -157,6 +158,8 @@ export function describeAiError(error: unknown, provider?: AiProvider): string {
         : 'Your account is out of API credit. Add credit on the provider’s billing page, then ask again.';
     case 'rate-limit':
       return 'Too many questions too quickly. Wait about a minute and try again.';
+    case 'busy':
+      return `${info?.label ?? 'The AI provider'}’s models are very busy right now. Wait a minute and try again.`;
     case 'model':
       return 'The selected AI model is not available to this key. Choose another under “Advanced” in Settings.';
     case 'network':

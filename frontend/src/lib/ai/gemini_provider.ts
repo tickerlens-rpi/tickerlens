@@ -9,6 +9,7 @@
 
 import {AiError, apiKeyOf} from './chat';
 import type {
+  AiErrorKind,
   ChatEnding,
   ChatRequest,
   KeyProviderClient,
@@ -17,6 +18,44 @@ import type {
 
 export const GEMINI_API_BASE =
   'https://generativelanguage.googleapis.com/v1beta';
+
+/**
+ * Free-tier chat models, tried in this order when the chosen model cannot
+ * answer. Named by version rather than a `-latest` alias, which is the first
+ * thing to be overloaded. Checked against a free-tier key on 2026-12-08 and
+ * ordered by how quickly each started answering, so a fallback costs as
+ * little extra waiting as possible; the ones that were mostly overloaded go
+ * at the end. Paid-only models (Pro, Gemini 4 Carbon and Neon, Omni) and
+ * retired ones (2.5, Gemini 4 Argon) are left out.
+ */
+export const FREE_TIER_MODELS = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3-flash-preview',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+];
+
+/**
+ * How long a model may take to start answering. An overloaded model often
+ * hangs instead of refusing; a healthy one starts within about 25 seconds.
+ */
+const START_TIMEOUT_MS = 40_000;
+
+/**
+ * Failures that belong to one model rather than to the key or the question.
+ * Free-tier limits and demand spikes are per model, so another may answer.
+ */
+const MODEL_SPECIFIC: ReadonlySet<AiErrorKind> = new Set([
+  'busy',
+  'rate-limit',
+  'quota',
+  'model',
+]);
 
 /** Model families that are not text chat models. */
 const NON_CHAT_MODEL =
@@ -77,8 +116,13 @@ async function errorFromResponse(response: Response): Promise<AiError> {
       return status === 'RESOURCE_EXHAUSTED' && /quota|billing/i.test(message)
         ? new AiError('quota', message)
         : new AiError('rate-limit', message);
+    case 503:
+      // "This model is currently experiencing high demand."
+      return new AiError('busy', message);
     default:
-      return new AiError('other', message);
+      return status === 'UNAVAILABLE'
+        ? new AiError('busy', message)
+        : new AiError('other', message);
   }
 }
 
@@ -139,15 +183,25 @@ function toContents(messages: ChatRequest['messages']) {
   }));
 }
 
-async function streamChat({
-  connection,
-  system,
-  messages,
-  onText,
-  signal,
-}: ChatRequest): Promise<ChatEnding> {
+/** Asks one model. Rejects with an AiError. */
+async function streamFromModel(
+  modelId: string,
+  {connection, system, messages, onText, signal}: ChatRequest,
+): Promise<ChatEnding> {
   const apiKey = apiKeyOf(connection);
-  const model = encodeURIComponent(connection.model);
+  const model = encodeURIComponent(modelId);
+  // Stops the request if the caller does, or if the model never starts.
+  const stopper = new AbortController();
+  const stop = () => stopper.abort();
+  signal?.addEventListener('abort', stop);
+  if (signal?.aborted) {
+    stop();
+  }
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, START_TIMEOUT_MS);
   try {
     const response = await fetch(
       `${GEMINI_API_BASE}/models/${model}:streamGenerateContent?alt=sse`,
@@ -158,9 +212,10 @@ async function streamChat({
           systemInstruction: {parts: [{text: system}]},
           contents: toContents(messages),
         }),
-        signal,
+        signal: stopper.signal,
       },
     );
+    clearTimeout(timer);
     if (!response.ok || !response.body) {
       throw await errorFromResponse(response);
     }
@@ -196,8 +251,53 @@ async function streamChat({
     }
     return ending;
   } catch (error) {
+    if (timedOut) {
+      throw new AiError('busy', `${modelId} did not start answering in time.`);
+    }
     throw toAiError(error, signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
+}
+
+/**
+ * Asks the chosen model, and moves on to other free-tier models when it is
+ * overloaded, rate limited or missing. Once any text has streamed the answer
+ * is committed to that model, so a later failure is reported as it is.
+ */
+async function streamChat(request: ChatRequest): Promise<ChatEnding> {
+  let started = false;
+  const attempt = (modelId: string) =>
+    streamFromModel(modelId, {
+      ...request,
+      onText: text => {
+        started = true;
+        request.onText(text);
+      },
+    });
+  const chosen = request.connection.model;
+  let firstError: AiError;
+  try {
+    return await attempt(chosen);
+  } catch (error) {
+    firstError = toAiError(error, request.signal);
+    if (started || !MODEL_SPECIFIC.has(firstError.kind)) {
+      throw firstError;
+    }
+  }
+  for (const modelId of FREE_TIER_MODELS.filter(id => id !== chosen)) {
+    try {
+      return await attempt(modelId);
+    } catch (error) {
+      const failure = toAiError(error, request.signal);
+      if (started || !MODEL_SPECIFIC.has(failure.kind)) {
+        throw failure;
+      }
+    }
+  }
+  // Every model failed; the chosen model's error is the one to explain.
+  throw firstError;
 }
 
 async function listModels(
