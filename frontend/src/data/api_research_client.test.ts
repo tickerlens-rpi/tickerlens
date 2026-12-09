@@ -3,10 +3,14 @@ import {ApiError, ApiResearchClient} from './api_research_client';
 
 const APPLE = {ticker: 'AAPL', name: 'Apple Inc.', exchange: 'NASDAQ'};
 
-function jsonResponse(body: unknown, status = 200): Response {
+function jsonResponse(
+  body: unknown,
+  status = 200,
+  headers: Record<string, string> = {},
+): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: {'Content-Type': 'application/json'},
+    headers: {'Content-Type': 'application/json', ...headers},
   });
 }
 
@@ -103,6 +107,23 @@ describe('ApiResearchClient', () => {
       revenueGrowth: undefined,
       asOf: '2026-11-05T21:21:13Z',
     });
+  });
+
+  it('marks the overview stale only when the API sends its saved copy', async () => {
+    const body = {price: 231.45, last_updated: '2026-11-05T21:21:13Z'};
+
+    const saved = clientWith(jsonResponse(body, 200, {'X-Cache': 'STALE'}));
+    await expect(saved.client.getOverview('AAPL')).resolves.toMatchObject({
+      price: 231.45,
+      asOf: '2026-11-05T21:21:13Z',
+      stale: true,
+    });
+
+    for (const cache of ['HIT', 'MISS']) {
+      const fresh = clientWith(jsonResponse(body, 200, {'X-Cache': cache}));
+      const overview = await fresh.client.getOverview('AAPL');
+      expect(overview?.stale).toBeUndefined();
+    }
   });
 
   it('hides a P/E at or below zero, which means the company lost money', async () => {

@@ -12,6 +12,7 @@ import type {PendingChatPrompt} from '../components/research_chat';
 import {ResearchDisclaimer} from '../components/research_disclaimer';
 import {SampleDataNotice} from '../components/sample_data_notice';
 import {FiguresSkeleton, QuoteSkeleton} from '../components/skeleton';
+import {StaleDataNotice} from '../components/stale_data_notice';
 import {WatchButton} from '../components/watch_button';
 import type {ChartRange, Company, NewsSummary} from '../data/research';
 import {useResearchClient} from '../data/research_context';
@@ -191,6 +192,7 @@ function CompanyResearch({company}: {company: Company}) {
   return (
     <>
       {client.usesSampleData && <SampleDataNotice />}
+      {figures?.stale && <StaleDataNotice asOf={figures.asOf} />}
       <QuoteHeader
         company={company}
         overview={figures}

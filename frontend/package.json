@@ -1,8 +1,8 @@
 {
   "name": "@tickerlens/frontend",
   "private": true,
-  "version": "0.1.0",
-  "description": "TickerLens web frontend: the landing page today, the stock research UI next.",
+  "version": "1.0.0",
+  "description": "TickerLens web frontend: company research, compare, watchlist and bring-your-own-AI features.",
   "type": "module",
   "engines": {
     "node": ">=22.22"

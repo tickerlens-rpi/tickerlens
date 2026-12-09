@@ -1,0 +1,31 @@
+# The HTTPS proxy for a public server (the team server), added on top of
+# docker-compose.yml. Turn it on with this line in .env:
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml
+# (on Windows, separate the two names with ";"), then run the usual
+# `docker compose up -d --build`. Setup steps: proxy/README.md.
+#
+# Caddy is then the only service published to the network: it ends HTTPS and
+# forwards to the frontend, which forwards /api to central.
+services:
+  proxy:
+    build: ./proxy
+    image: proxy-image
+    container_name: proxy-container
+    environment:
+      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
+      DUCKDNS_DOMAIN: ${DUCKDNS_DOMAIN:?Set DUCKDNS_DOMAIN in .env}
+      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?Set DUCKDNS_TOKEN in .env}
+    ports:
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+    restart: unless-stopped
+
+# Caddy's certificates. Keeping them avoids Let's Encrypt's rate limits.
+volumes:
+  caddy_data:
+  caddy_config:

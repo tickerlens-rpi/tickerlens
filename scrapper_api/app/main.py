@@ -74,7 +74,7 @@ def _guard(fn: Callable[[], Result]) -> Result:
 #################
 
 
-app = FastAPI(title="TickerLens API")
+app = FastAPI(title="TickerLens API", version="1.0.0")
 _provider = _build_provider()
 
 

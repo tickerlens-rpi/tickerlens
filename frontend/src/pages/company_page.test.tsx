@@ -66,6 +66,31 @@ describe('CompanyPage', () => {
     expect(screen.queryByText(/made up for the prototype/)).toBeNull();
   });
 
+  it('says when the figures are an old saved copy (US-13)', async () => {
+    const client = new SampleResearchClient();
+    const fresh = client.getOverview.bind(client);
+    vi.spyOn(client, 'getOverview').mockImplementation(async ticker => {
+      const overview = await fresh(ticker);
+      return overview && {...overview, stale: true};
+    });
+    renderCompany('/company/AAPL', client);
+
+    const heading = await screen.findByText(
+      'These figures may be out of date.',
+    );
+    const notice = heading.closest('p');
+    expect(notice).toHaveAttribute('role', 'status');
+    expect(notice).toHaveTextContent('last figures it saved');
+    expect(notice).toHaveTextContent('4:00 PM ET, Oct 20');
+  });
+
+  it('shows no out-of-date notice for fresh figures', async () => {
+    renderCompany('/company/AAPL');
+
+    await screen.findByText('$231.45', {selector: '.quote__value'});
+    expect(screen.queryByText(/may be out of date/)).toBeNull();
+  });
+
   it('sends lowercase and $-prefixed tickers to the canonical address', async () => {
     renderCompany('/company/aapl');
     expect(

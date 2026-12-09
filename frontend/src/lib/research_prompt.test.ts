@@ -45,6 +45,15 @@ describe('buildResearchSystemPrompt', () => {
     expect(prompt).toContain('Recent news headlines:');
     expect(prompt).toContain('European regulators widen their review');
     expect(prompt).toContain('plain everyday language');
+    expect(prompt).not.toContain('last saved copy');
+  });
+
+  it('warns the AI when the figures are an old saved copy', async () => {
+    const overview = await new SampleResearchClient().getOverview('AAPL');
+    const prompt = buildResearchSystemPrompt('AAPL', {
+      overview: overview && {...overview, stale: true},
+    });
+    expect(prompt).toContain('last saved copy and may be out of date');
   });
 
   it('offers beginner-friendly starter questions', () => {
