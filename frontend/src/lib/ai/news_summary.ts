@@ -153,6 +153,8 @@ interface SummarizeOptions {
   company: Company;
   articles: readonly NewsArticle[];
   signal?: AbortSignal;
+  /** Called when a model other than the connection's writes the summary. */
+  onModel?: (modelId: string) => void;
   /** Replaces the real provider call in tests. */
   chat?: (request: ChatRequest) => Promise<unknown>;
 }
@@ -163,6 +165,7 @@ export async function summarizeNews({
   company,
   articles,
   signal,
+  onModel,
   chat = streamChat,
 }: SummarizeOptions): Promise<NewsSummary> {
   const chosen = summaryArticles(articles);
@@ -174,6 +177,7 @@ export async function summarizeNews({
     onText: text => {
       answer += text;
     },
+    onModel,
     signal,
   });
   const parsed = parseSummaryDetails(answer, chosen);

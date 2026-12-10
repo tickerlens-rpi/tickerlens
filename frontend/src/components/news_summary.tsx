@@ -203,18 +203,23 @@ function AiSummary({
         setState({kind: 'no-news'});
         return;
       }
+      // A provider may hand the question to another model when its own is busy.
+      let model = connection.model;
       const summary = await summarizeNews({
         connection,
         company,
         articles,
         signal: controller.signal,
+        onModel: modelId => {
+          model = modelId;
+        },
       });
       if (summary.bullets.length === 0) {
         setState({kind: 'no-news'});
         return;
       }
-      saveCachedSummary(company.ticker, summary, connection.model);
-      setState({kind: 'ready', summary, model: connection.model});
+      saveCachedSummary(company.ticker, summary, model);
+      setState({kind: 'ready', summary, model});
     } catch (error) {
       if (error instanceof AiError && error.kind === 'aborted') {
         setState({kind: 'idle'});

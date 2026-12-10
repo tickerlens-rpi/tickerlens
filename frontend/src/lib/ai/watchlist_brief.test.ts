@@ -129,6 +129,22 @@ describe('generateWatchlistBrief', () => {
     expect(sent?.connection).toBe(CONNECTION);
   });
 
+  it('credits the model that actually wrote the briefing', async () => {
+    const chat = vi.fn(async ({onText, onModel}: ChatRequest) => {
+      onModel?.('gemini-3.1-flash-lite');
+      onText('A quiet day.');
+      return 'complete' as const;
+    });
+
+    const result = await generateWatchlistBrief({
+      connection: CONNECTION,
+      stocks: [{ticker: 'AAPL', name: 'Apple Inc.'}],
+      chat,
+    });
+
+    expect(result.model).toBe('gemini-3.1-flash-lite');
+  });
+
   it('throws AiError when the model returns only whitespace', async () => {
     const chat = vi.fn(async ({onText}: ChatRequest) => {
       onText('   ');
