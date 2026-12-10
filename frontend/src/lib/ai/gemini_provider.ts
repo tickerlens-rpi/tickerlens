@@ -9,6 +9,7 @@
 
 import {AiError, apiKeyOf} from './chat';
 import type {
+  AiErrorKind,
   ChatEnding,
   ChatRequest,
   KeyProviderClient,
@@ -17,6 +18,65 @@ import type {
 
 export const GEMINI_API_BASE =
   'https://generativelanguage.googleapis.com/v1beta';
+
+/**
+ * Free-tier chat models, tried in this order when the chosen model cannot
+ * answer. Named by version rather than a `-latest` alias, which is the first
+ * thing to be overloaded. Checked against a free-tier key on 2026-12-08 and
+ * ordered by how quickly each started answering, so a fallback costs as
+ * little extra waiting as possible; the ones that were mostly overloaded go
+ * at the end. Paid-only models (Pro, Gemini 4 Carbon and Neon, Omni) and
+ * retired ones (2.5, Gemini 4 Argon) are left out.
+ */
+export const FREE_TIER_MODELS = [
+  'gemini-3.1-flash-lite',
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite-preview',
+  'gemini-3-flash-preview',
+  'gemini-3.5-flash',
+  'gemini-3.6-flash',
+  'gemini-4-hydrogen',
+  'gemini-3.8-flash',
+  'gemini-3.7-flash',
+];
+
+/**
+ * How long a model may take to start answering. An overloaded model often
+ * hangs instead of refusing; a healthy one starts within about 25 seconds.
+ */
+const START_TIMEOUT_MS = 40_000;
+
+/**
+ * The longest one question may spend waiting for any model to start, across
+ * the chosen model and every fallback. Time spent streaming an answer that
+ * has started does not count.
+ */
+const TOTAL_START_BUDGET_MS = 90_000;
+
+/** Too little of the budget left to be worth asking another model. */
+const MIN_ATTEMPT_MS = 2_000;
+
+/** A model that did not start answering before its time ran out. */
+class StartTimeoutError extends AiError {
+  /** True when not even response headers arrived. */
+  readonly silent: boolean;
+
+  constructor(modelId: string, silent: boolean) {
+    super('busy', `${modelId} did not start answering in time.`);
+    this.silent = silent;
+  }
+}
+
+/**
+ * Failures that belong to one model rather than to the key or the question.
+ * Free-tier limits and demand spikes are per model, so another may answer.
+ */
+const MODEL_SPECIFIC: ReadonlySet<AiErrorKind> = new Set([
+  'busy',
+  'rate-limit',
+  'quota',
+  'model',
+]);
 
 /** Model families that are not text chat models. */
 const NON_CHAT_MODEL =
@@ -77,8 +137,13 @@ async function errorFromResponse(response: Response): Promise<AiError> {
       return status === 'RESOURCE_EXHAUSTED' && /quota|billing/i.test(message)
         ? new AiError('quota', message)
         : new AiError('rate-limit', message);
+    case 503:
+      // "This model is currently experiencing high demand."
+      return new AiError('busy', message);
     default:
-      return new AiError('other', message);
+      return status === 'UNAVAILABLE'
+        ? new AiError('busy', message)
+        : new AiError('other', message);
   }
 }
 
@@ -139,15 +204,30 @@ function toContents(messages: ChatRequest['messages']) {
   }));
 }
 
-async function streamChat({
-  connection,
-  system,
-  messages,
-  onText,
-  signal,
-}: ChatRequest): Promise<ChatEnding> {
+/**
+ * Asks one model, giving it `startTimeoutMs` to send its first stream event.
+ * Rejects with an AiError.
+ */
+async function streamFromModel(
+  modelId: string,
+  {connection, system, messages, onText, signal}: ChatRequest,
+  startTimeoutMs: number,
+): Promise<ChatEnding> {
   const apiKey = apiKeyOf(connection);
-  const model = encodeURIComponent(connection.model);
+  const model = encodeURIComponent(modelId);
+  // Stops the request if the caller does, or if the model never starts.
+  const stopper = new AbortController();
+  const stop = () => stopper.abort();
+  signal?.addEventListener('abort', stop);
+  if (signal?.aborted) {
+    stop();
+  }
+  let timedOut = false;
+  let responded = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    stop();
+  }, startTimeoutMs);
   try {
     const response = await fetch(
       `${GEMINI_API_BASE}/models/${model}:streamGenerateContent?alt=sse`,
@@ -158,14 +238,17 @@ async function streamChat({
           systemInstruction: {parts: [{text: system}]},
           contents: toContents(messages),
         }),
-        signal,
+        signal: stopper.signal,
       },
     );
+    responded = true;
     if (!response.ok || !response.body) {
       throw await errorFromResponse(response);
     }
     let ending: ChatEnding = 'complete';
     for await (const data of readEvents(response.body)) {
+      // Headers alone prove nothing: a model can send them and then stall.
+      clearTimeout(timer);
       if (data === '') {
         continue;
       }
@@ -196,8 +279,69 @@ async function streamChat({
     }
     return ending;
   } catch (error) {
+    if (timedOut) {
+      throw new StartTimeoutError(modelId, !responded);
+    }
     throw toAiError(error, signal);
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', stop);
   }
+}
+
+/**
+ * Asks the chosen model, and moves on to other free-tier models when it is
+ * overloaded, rate limited or missing. Once any text has streamed the answer
+ * is committed to that model, so a later failure is reported as it is.
+ */
+async function streamChat(request: ChatRequest): Promise<ChatEnding> {
+  const chosen = request.connection.model;
+  const deadline = Date.now() + TOTAL_START_BUDGET_MS;
+  let started = false;
+  let firstError: AiError | undefined;
+  // Stays true only while every model has met the request with silence.
+  let allSilent = true;
+
+  for (const modelId of [
+    chosen,
+    ...FREE_TIER_MODELS.filter(id => id !== chosen),
+  ]) {
+    const remaining = deadline - Date.now();
+    if (firstError && remaining < MIN_ATTEMPT_MS) {
+      break;
+    }
+    try {
+      return await streamFromModel(
+        modelId,
+        {
+          ...request,
+          onText: text => {
+            if (!started) {
+              started = true;
+              if (modelId !== chosen) {
+                request.onModel?.(modelId);
+              }
+            }
+            request.onText(text);
+          },
+        },
+        Math.min(START_TIMEOUT_MS, remaining),
+      );
+    } catch (error) {
+      const failure = toAiError(error, request.signal);
+      if (started || !MODEL_SPECIFIC.has(failure.kind)) {
+        throw failure;
+      }
+      firstError ??= failure;
+      allSilent &&= failure instanceof StartTimeoutError && failure.silent;
+    }
+  }
+  if (allSilent) {
+    // No model sent so much as a status line: the connection is the problem.
+    throw new AiError('network', 'Gemini did not respond.');
+  }
+  // Every model failed; the chosen model's error is the one to explain.
+  throw firstError ?? new AiError('other', 'No Gemini model was asked.');
 }
 
 async function listModels(

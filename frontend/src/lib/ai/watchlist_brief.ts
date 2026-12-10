@@ -181,6 +181,8 @@ export async function generateWatchlistBrief({
   chat = streamChat,
 }: GenerateWatchlistBriefOptions): Promise<CachedWatchlistBrief> {
   let fullText = '';
+  // A provider may hand the question to another model when its own is busy.
+  let model = connection.model;
   await chat({
     connection,
     system: WATCHLIST_BRIEF_SYSTEM_PROMPT,
@@ -194,6 +196,9 @@ export async function generateWatchlistBrief({
       fullText += chunk;
       onText?.(chunk, fullText);
     },
+    onModel: modelId => {
+      model = modelId;
+    },
     signal,
   });
 
@@ -205,7 +210,7 @@ export async function generateWatchlistBrief({
   return {
     signature: watchlistBriefSignature(stocks.map(stock => stock.ticker)),
     text,
-    model: connection.model,
+    model,
     generatedAt: new Date().toISOString(),
   };
 }
