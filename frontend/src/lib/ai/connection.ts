@@ -130,7 +130,7 @@ export const PROVIDERS: Record<AiProvider, ProviderInfo> = {
     consoleHost: 'aistudio.google.com',
     chatAccount: 'Google AI Pro or Ultra plan',
     // An alias Google keeps pointed at its current Flash model.
-    defaultModel: 'gemini-flash-latest',
+    defaultModel: 'gemini-3.6-flash',
     costHint: 'free within Google’s daily limits, or about a cent per question',
   },
   codex: {
