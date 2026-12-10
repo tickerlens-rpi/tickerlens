@@ -36,7 +36,9 @@ async def lifespan(app: FastAPI):
     task.cancel()
 
 
-app = FastAPI(title="TickerLens Scheduler", lifespan=lifespan)
+app = FastAPI(
+    title="TickerLens Scheduler", version="1.0.0", lifespan=lifespan
+)
 
 
 def _until(last_searched: float) -> str:

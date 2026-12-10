@@ -11,6 +11,12 @@ It is [Caddy](https://caddyserver.com) with the [DuckDNS plugin](https://github.
 It is the only container published to the network (port `443`). Every other
 service is reachable only on the Docker network or on `127.0.0.1`.
 
+The proxy is for a public server, such as the team server. It is defined in
+[`../docker-compose.https.yml`](../docker-compose.https.yml), which Compose
+adds on top of `docker-compose.yml` only when `.env` asks for it (step 5
+below). Running TickerLens on your own computer does not need it: see
+[INSTALL.md](../INSTALL.md).
+
 ## Why it is needed
 
 - **Browsers need HTTPS.** Signing in, the clipboard, and streamed AI answers
@@ -128,12 +134,15 @@ Origin Rule is not needed.
 ### 5. `.env`
 
 ```env
+COMPOSE_FILE=docker-compose.yml:docker-compose.https.yml
 DOMAIN=example.dev
 DUCKDNS_DOMAIN=example.duckdns.org
 DUCKDNS_TOKEN=your-duckdns-token
 ```
 
-Then start everything from the repo root:
+`COMPOSE_FILE` makes every `docker compose` command use both files, so the
+proxy starts with the rest. Separate the names with `;` instead of `:` on
+Windows. Then start everything from the repo root:
 
 ```bash
 docker compose up -d --build
@@ -141,13 +150,17 @@ docker compose up -d --build
 
 Watch the certificate being issued with `docker logs -f proxy-container`.
 
+A server set up before the proxy moved out of `docker-compose.yml` only needs
+the `COMPOSE_FILE` line added. The certificates stay in the same volume.
+
 ## Files
 
 | File | Purpose |
 | --- | --- |
 | [`Dockerfile`](Dockerfile) | Builds Caddy with the DuckDNS DNS plugin using `xcaddy`. |
 | [`../Caddyfile`](../Caddyfile) | Site address, DNS-01 settings, and the `reverse_proxy` to `frontend:80`. Trusts Cloudflare's IP ranges, reads the visitor's address from `CF-Connecting-IP` and passes it on as `X-Real-IP`. Streaming is kept on (`flush_interval -1`) for AI answers. |
-| [`../docker-compose.yml`](../docker-compose.yml) | Publishes `443`, mounts the Caddyfile, and keeps certificates in `caddy_data`. |
+| [`../docker-compose.https.yml`](../docker-compose.https.yml) | The `proxy` service: publishes `443`, mounts the Caddyfile, and keeps certificates in `caddy_data`. Added to `../docker-compose.yml` through `COMPOSE_FILE`. |
+| [`../docker-compose.yml`](../docker-compose.yml) | Everything else. On its own it serves the site at `http://localhost:8080` for this computer only. |
 | [`../frontend/nginx.conf`](../frontend/nginx.conf) | Takes the visitor's address from Caddy's `X-Real-IP` (for the per-client relay limit) and keeps redirects relative so they stay on the public port. |
 
 ## Troubleshooting

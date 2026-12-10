@@ -1,31 +1,20 @@
-# One command runs everything: docker compose up -d --build
-# Settings come from .env (copy .env.example). Only the HTTPS proxy is published
-# to the network; it forwards to the frontend, which forwards /api to central.
-# The other services' ports are open on this machine only, for debugging and
-# the deployment tests.
+# One command runs TickerLens on any computer with Docker:
+#   docker compose up -d --build
+# then open http://localhost:8080. Settings come from .env (copy .env.example);
+# only FINNHUB_API_KEY is required. The frontend serves the site and forwards
+# /api to central. Every port is bound to 127.0.0.1, so nothing here is open
+# to the network; the other services' ports are for debugging and the
+# deployment tests.
+#
+# A public server adds the HTTPS proxy in docker-compose.https.yml by setting
+# COMPOSE_FILE in its .env (see .env.example and proxy/README.md).
 services:
-  proxy:
-    build: ./proxy
-    image: proxy-image
-    container_name: proxy-container
-    environment:
-      DOMAIN: ${DOMAIN:?Set DOMAIN in .env}
-      DUCKDNS_DOMAIN: ${DUCKDNS_DOMAIN:?Set DUCKDNS_DOMAIN in .env}
-      DUCKDNS_TOKEN: ${DUCKDNS_TOKEN:?Set DUCKDNS_TOKEN in .env}
-    ports:
-      - "443:443"
-    volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
-      - caddy_data:/data
-      - caddy_config:/config
-    depends_on:
-      - frontend
-    restart: unless-stopped
-
   frontend:
     build: ./frontend
     image: frontend-image
     container_name: frontend-container
+    ports:
+      - "127.0.0.1:${TICKERLENS_PORT:-8080}:80"
     depends_on:
       - central
     restart: unless-stopped
@@ -90,8 +79,3 @@ services:
       scheduler:
         condition: service_started
     restart: unless-stopped
-
-# Caddy's certificates. Keeping them avoids Let's Encrypt's rate limits.
-volumes:
-  caddy_data:
-  caddy_config:

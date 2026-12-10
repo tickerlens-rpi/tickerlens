@@ -85,10 +85,16 @@ export class ApiResearchClient implements ResearchClient {
   }
 
   async getOverview(ticker: string): Promise<Overview | undefined> {
-    const body = await this.get(`${companyPath(ticker)}/overview`, {
+    const response = await this.request(`${companyPath(ticker)}/overview`, {
       allowNotFound: true,
     });
-    return body === undefined ? undefined : parseOverview(body);
+    if (response === undefined) {
+      return undefined;
+    }
+    const overview = parseOverview(response.body);
+    // When the data providers cannot be reached, the API sends the last copy
+    // it saved and marks it STALE (docs/CENTRAL_API_CONTRACT.md).
+    return response.cache === 'STALE' ? {...overview, stale: true} : overview;
   }
 
   async getPriceHistory(
@@ -138,6 +144,18 @@ export class ApiResearchClient implements ResearchClient {
     path: string,
     options: {allowNotFound?: boolean} = {},
   ): Promise<unknown> {
+    const response = await this.request(path, options);
+    return response?.body;
+  }
+
+  /**
+   * GETs `path` and returns the parsed JSON with the API's `X-Cache` header
+   * (HIT, MISS or STALE), or undefined for an allowed 404.
+   */
+  private async request(
+    path: string,
+    options: {allowNotFound?: boolean} = {},
+  ): Promise<{body: unknown; cache: string | null} | undefined> {
     const response = await this.fetchJson(`${this.baseUrl}${path}`, {
       headers: {Accept: 'application/json'},
       signal: timeoutSignal(),
@@ -151,7 +169,8 @@ export class ApiResearchClient implements ResearchClient {
         response.status,
       );
     }
-    return response.json();
+    const body: unknown = await response.json();
+    return {body, cache: response.headers.get('X-Cache')};
   }
 }
 

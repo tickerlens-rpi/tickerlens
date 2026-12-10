@@ -179,6 +179,6 @@ const [overview, prices, news, insights] = await Promise.all([
 - News `publisher` is the outlet that wrote the story and `url` links straight to it. If the backend could not find the outlet, the article says `"Yahoo"` (the aggregator it came through) and links through Finnhub instead; it still opens the story.
 - The first request for a new ticker is slow because central calls the scraper. Use a client timeout of 30 s or more and fire the requests in parallel.
 - Searching a ticker makes the backend keep it fresh for a week, so repeat visits are fast.
-- CORS is not enabled. A browser app on another origin is blocked, so either proxy `/api` through the frontend's nginx or dev server, or ask the backend to add CORS middleware.
+- CORS is off by default, because the frontend's nginx and the Vite dev server forward `/api` on the frontend's own origin. A browser app on another origin needs `TICKERLENS_CORS_ORIGINS` set on central (a comma-separated list such as `https://app.example`); central then allows `GET` from those origins and lets them read `X-Cache`.
 - Search and company lookup use a bundled list of about 5,600 NYSE and NASDAQ companies (`central_api/app/data/companies.csv`), so they never call the scraper. Refresh the list with `python scripts/build_company_list.py` from `central_api/`.
 - Search ranks an exact ticker first, then ticker prefixes, then names that start with the query, then names containing a word that starts with it. A query with no matches returns `200` with an empty `results` list.

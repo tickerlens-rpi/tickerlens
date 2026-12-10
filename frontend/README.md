@@ -12,14 +12,15 @@ Routing uses React Router with real paths. Static hosts must serve
 `index.html` for unknown paths (Cloudflare Pages does this when the build has
 no `404.html`; the Docker image's nginx is configured for it).
 
-| Route               | Page                                                         |
-| ------------------- | ------------------------------------------------------------ |
-| `/`                 | Landing page with the company search                         |
-| `/company/:ticker`  | Company research: figures, chart, AI news summary, news      |
-| `/research`         | Search for a company to research                             |
-| `/research/:ticker` | Ask the connected AI about a ticker, add it to the watchlist |
-| `/watchlist`        | Saved tickers with personal notes                            |
-| `/settings`         | Connect Claude or ChatGPT, text size, delete local data      |
+| Route               | Page                                                                                  |
+| ------------------- | ------------------------------------------------------------------------------------- |
+| `/`                 | Research home: the company search, popular and recent companies                       |
+| `/company/:ticker`  | Company research: quote, chart, key figures, analyst views, news, AI Brief and Ask AI |
+| `/research`         | Redirects to `/`                                                                      |
+| `/research/:ticker` | Ask the connected AI about a ticker, add it to the watchlist                          |
+| `/compare`          | Compare two or three companies (`/compare?tickers=AAPL,MSFT`)                         |
+| `/watchlist`        | Watchlist dashboard: notes, sorting, AI briefing, JSON backup                         |
+| `/settings`         | Connect Claude, ChatGPT, Gemini or a ChatGPT plan; text size; delete local data       |
 
 `/company/aapl` and `/company/$AAPL` redirect to `/company/AAPL`, and
 `/research/aapl` to `/research/AAPL`.
@@ -79,9 +80,9 @@ may stop working; Settings says so.
 - Tokens are kept like an API key. They refresh an hour before they expire
   and after a 401. OpenAI rejects a reused refresh token, so new tokens are
   saved at once, under a cross-tab lock where the browser has one.
-- The team server is plain HTTP, where browsers turn off
-  `crypto.randomUUID`, `navigator.locks` and the clipboard API; the code has
-  fallbacks for all three.
+- Browsers turn off `crypto.randomUUID`, `navigator.locks` and the clipboard
+  API on plain-HTTP sites other than `localhost`; the code has fallbacks for
+  all three, so a server without HTTPS still works.
 
 Stack: [Vite](https://vite.dev) 8, [React](https://react.dev) 19, TypeScript,
 [Vitest](https://vitest.dev) + Testing Library, ESLint 10 with the Google
@@ -205,7 +206,9 @@ That keeps a future container image self-contained.
 `VITE_CODEX_RELAY_URL=/ai-proxy/codex`, then serves `dist/` with nginx.
 `nginx.conf` sends unknown paths to `index.html` for React Router, forwards
 `/api/` to the central API, and relays `POST /ai-proxy/codex/responses` to
-chatgpt.com. It has no published port: the HTTPS proxy (`proxy/`) forwards
-to it, and nginx takes each visitor's address from the proxy's `X-Real-IP`
-header for the relay's per-client rate limit. Run it with the rest of the stack
-from the repository root: `docker compose up -d --build`.
+chatgpt.com. Compose publishes it on `127.0.0.1:8080` (`TICKERLENS_PORT`
+changes the port), so this computer can open the site. On a public server the
+HTTPS proxy (`proxy/`, added by `docker-compose.https.yml`) forwards to it, and
+nginx takes each visitor's address from the proxy's `X-Real-IP` header for the
+relay's per-client rate limit. Run it with the rest of the stack from the
+repository root: `docker compose up -d --build`.

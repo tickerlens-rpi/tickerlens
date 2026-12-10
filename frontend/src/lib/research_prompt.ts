@@ -101,6 +101,11 @@ function formatContextBlock(ticker: string, context: ResearchContext): string {
     lines.push(
       `- Latest price: ${formatPrice(ov.price)} (as of ${formatUpdatedAt(ov.asOf)})`,
     );
+    if (ov.stale) {
+      lines.push(
+        '- Note: TickerLens could not refresh these figures, so they are the last saved copy and may be out of date. Say so if you quote them.',
+      );
+    }
     const changes: string[] = [];
     if (ov.dayChange !== undefined) {
       changes.push(`1-day ${formatChange(ov.dayChange)}`);

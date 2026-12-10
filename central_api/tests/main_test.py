@@ -231,6 +231,31 @@ def test_settings_come_from_the_environment(monkeypatch):
         importlib.reload(config)
 
 
+def test_cors_is_off_unless_a_deployment_turns_it_on(client):
+    r = client.get("/health", headers={"Origin": "https://app.example"})
+    assert "access-control-allow-origin" not in r.headers
+
+
+def test_cors_lets_other_origins_read_x_cache(monkeypatch, world):
+    # A frontend on another origin reads X-Cache to say when figures are an
+    # old saved copy, and browsers hide headers the API does not expose.
+    import importlib
+    from app import main
+
+    monkeypatch.setenv("TICKERLENS_CORS_ORIGINS", "https://app.example")
+    try:
+        cors_app = importlib.reload(main).app
+        r = TestClient(cors_app).get(
+            URLS["overview"], headers={"Origin": "https://app.example"}
+        )
+        assert r.headers["access-control-allow-origin"] == "https://app.example"
+        assert r.headers["access-control-expose-headers"] == "X-Cache"
+        assert r.headers["X-Cache"] == "MISS"
+    finally:
+        monkeypatch.delenv("TICKERLENS_CORS_ORIGINS")
+        importlib.reload(main)
+
+
 def test_overview_extended_fields_round_trip(client, world, monkeypatch):
     extended = {
         "ticker": "AAPL",

@@ -67,6 +67,11 @@ export interface Overview {
   debtToEquity?: number;
   /** When these figures were last updated, as an ISO 8601 timestamp. */
   asOf: string;
+  /**
+   * True when the data service could not refresh the figures and sent the
+   * last copy it saved instead, so they may be out of date (US-13).
+   */
+  stale?: boolean;
 }
 
 /** Time ranges the simplified price chart offers (requirement F4). */

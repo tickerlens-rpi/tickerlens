@@ -34,15 +34,20 @@ async def lifespan(app: FastAPI):
     yield
 
 
-app = FastAPI(title="TickerLens Central API", lifespan=lifespan)
+app = FastAPI(
+    title="TickerLens Central API", version="1.0.0", lifespan=lifespan
+)
 
 # Browsers reach the API through the frontend's own origin (nginx or the Vite
 # dev server forward /api), so CORS is off unless a deployment asks for it.
+# A frontend on another origin must also be allowed to read X-Cache, which
+# tells it when the figures are an old saved copy.
 if _origins := os.getenv("TICKERLENS_CORS_ORIGINS"):
     app.add_middleware(
         CORSMiddleware,
         allow_origins=[origin.strip() for origin in _origins.split(",")],
         allow_methods=["GET"],
+        expose_headers=["X-Cache"],
     )
 
 
