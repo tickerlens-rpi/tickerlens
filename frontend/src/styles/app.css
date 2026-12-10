@@ -1242,3 +1242,16 @@ select.text-input {
   font-size: var(--text-sm);
   color: var(--ink-2);
 }
+
+.watchlist__added--error,
+.watch-button__limit {
+  color: var(--down-ink);
+}
+
+.watch-button__limit {
+  font-size: var(--text-sm);
+}
+
+.watch-button__limit:empty {
+  display: none;
+}

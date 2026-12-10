@@ -20,13 +20,15 @@ import {sparklinePath, sparklinePoints} from '../lib/sparkline';
 import {useWatchlist} from '../lib/use_watchlist';
 import {
   MAX_NOTE_LENGTH,
+  addRefusal,
+  addRefusalMessage,
   addToWatchlist,
   exportWatchlistJson,
   importWatchlistJson,
   removeFromWatchlist,
   updateWatchlistNote,
 } from '../lib/watchlist';
-import type {WatchlistItem} from '../lib/watchlist';
+import type {WatchlistAddRefusal, WatchlistItem} from '../lib/watchlist';
 
 const DATE_FORMAT = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium'});
 
@@ -559,6 +561,7 @@ export function WatchlistPage() {
   const watchlist = useWatchlist();
   const sortId = useId();
   const [added, setAdded] = useState<string>();
+  const [refusal, setRefusal] = useState<WatchlistAddRefusal>();
   const [sortOrder, setSortOrder] = useState<SortOrder>('recent');
   const [selectedTickers, setSelectedTickers] = useState<string[]>([]);
   const [backupMessage, setBackupMessage] = useState<BackupMessage>();
@@ -617,9 +620,13 @@ export function WatchlistPage() {
     target?.focus();
   }, [watchlist]);
 
+  // Derived from the live list, so a "full" notice goes once a row is removed.
+  const refusalMessage = addRefusalMessage(refusal, watchlist);
+
   function handleAddTicker(ticker: string) {
-    addToWatchlist(ticker);
-    setAdded(ticker);
+    const refused = addRefusal(ticker, addToWatchlist(ticker));
+    setRefusal(refused);
+    setAdded(refused ? undefined : ticker);
   }
 
   function handleToggleSelect(ticker: string) {
@@ -706,8 +713,18 @@ export function WatchlistPage() {
           buttonLabel="Add"
           onChoose={company => handleAddTicker(company.ticker)}
         />
-        <p className="watchlist__added" role="status" aria-live="polite">
-          {added ? `${added} is on your watchlist.` : ''}
+        <p
+          className={`watchlist__added${
+            refusalMessage ? ' watchlist__added--error' : ''
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          {refusalMessage
+            ? refusalMessage
+            : added
+              ? `${added} is on your watchlist.`
+              : ''}
         </p>
       </div>
 
