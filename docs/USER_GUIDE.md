@@ -92,7 +92,7 @@ The AI will not tell you to buy, sell or hold, and it does not predict prices.
 ## Keep a watchlist
 
 1. Click **Add to watchlist** on a company page, or type a company in **Add a
-   company** on the Watchlist page.
+   company** on the Watchlist page. A watchlist holds up to 20 companies.
 2. Each company shows its price, today's and this week's moves, a small
    one-week chart, the date you added it and a box for your own notes.
 3. Sort the list, tick two or three companies and choose **Compare selected**,
