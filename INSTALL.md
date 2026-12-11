@@ -11,7 +11,7 @@ TickerLens is for research and education. It does not give investment advice.
 
 | Site | Data | Address |
 | ---- | ---- | ------- |
-| Live site | Real market data | **[Team to add the team server's HTTPS address]** |
+| Live site | Real market data | https://tickerlens.dev |
 | Preview site | Made-up sample data, for a quick look | https://tickerlens.pages.dev |
 
 Open the address in a current version of Google Chrome or Mozilla Firefox, on

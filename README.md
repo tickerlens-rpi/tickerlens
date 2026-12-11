@@ -9,6 +9,7 @@ plain-language research, and shows the source behind every claim.
 
 ## Get started
 
+- **Live site:** https://tickerlens.dev, with real market data.
 - **[INSTALL.md](INSTALL.md):** use TickerLens online, or run it on your own
   computer with one command. Written for non-technical readers.
 - **[User guide](docs/USER_GUIDE.md):** what each page does and how to use it.

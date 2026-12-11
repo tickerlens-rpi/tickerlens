@@ -29,8 +29,8 @@ or install it, see [INSTALL.md](INSTALL.md); to learn the features, see the
   headlines and is asked to name the headlines it uses.
 - **Compare** two or three companies on one chart and in a plain-English
   table, with an optional AI comparison.
-- **Watchlist** with live prices, small charts, your notes, sorting, a daily
-  AI briefing and backup to a file.
+- **Watchlist** of up to 20 companies with live prices, small charts, your
+  notes, sorting, a daily AI briefing and backup to a file.
 - **Your own AI:** Claude, ChatGPT or Gemini with your API key, or a ChatGPT
   plan sign-in. Keys stay in your browser.
 - **Easy to read:** three text sizes, a layout that works on phones, and a
@@ -62,8 +62,6 @@ These are the places where this release falls short of what we planned:
   underlined with a definition. The AI is told to explain any finance term in
   plain words instead, and the key figures have their own explanations.
 - **Community sentiment (Could story US-18)** from Reddit was not built.
-- **Watchlist size:** the planned limit of 20 companies is not in this
-  release.
 - **Free AI plans** can be busy or hit daily limits, especially Gemini's free
   tier. Waiting a moment or choosing another model in Settings helps.
 - **You need your own AI account** for the AI features. Paid keys cost a few
